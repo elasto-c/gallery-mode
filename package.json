@@ -1,0 +1,9 @@
+{
+  "name": "via-gallery",
+  "version": "1.2.2",
+  "private": true,
+  "description": "Turn the current webpage's images, GIFs, animated WebPs and videos into a clean, touch- and desktop-accessible media gallery.",
+  "scripts": {
+    "build": "node build.mjs"
+  }
+}
