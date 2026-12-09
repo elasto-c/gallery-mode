@@ -1,0 +1,132 @@
+let chromiumProbeCounter = 0;
+
+function sendExtensionMessage(payload) {
+    if (typeof chrome === 'undefined' || !chrome.runtime || typeof chrome.runtime.sendMessage !== 'function') {
+        return Promise.reject(new Error('Extension runtime unavailable'));
+    }
+    return new Promise((resolve, reject) => {
+        try {
+            chrome.runtime.sendMessage(payload, (response) => {
+                const lastError = chrome.runtime?.lastError;
+                if (lastError) {
+                    reject(new Error(lastError.message || 'Extension message failed'));
+                    return;
+                }
+                resolve(response);
+            });
+        } catch (error) {
+            reject(error);
+        }
+    });
+}
+
+function fetchBytesViaExtension(url, minBytes = WEBP_HEADER_MIN_BYTES, externalController = null) {
+    if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) {
+        return Promise.resolve(null);
+    }
+    if (externalController?.signal?.aborted) {
+        return Promise.resolve(null);
+    }
+
+    const requestId = `via-webp-${Date.now()}-${++chromiumProbeCounter}-${Math.random().toString(36).slice(2, 7)}`;
+    const safeMinBytes = Math.max(1, Math.min(64, Math.floor(Number(minBytes) || WEBP_HEADER_MIN_BYTES)));
+
+    return new Promise((resolve) => {
+        let settled = false;
+        let onExternalAbort = null;
+
+        const finish = (bytes) => {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(timer);
+            if (externalController?.signal && onExternalAbort) {
+                externalController.signal.removeEventListener('abort', onExternalAbort);
+            }
+            resolve(bytes);
+        };
+
+        if (externalController?.signal) {
+            onExternalAbort = () => {
+                sendExtensionMessage({ type: 'via-gallery:webp-cancel', requestId }).catch(() => {});
+                finish(null);
+            };
+            externalController.signal.addEventListener('abort', onExternalAbort, { once: true });
+        }
+
+        const timer = window.setTimeout(() => {
+            sendExtensionMessage({ type: 'via-gallery:webp-cancel', requestId }).catch(() => {});
+            finish(null);
+        }, WEBP_PROBE_TIMEOUT_MS + 1000);
+
+        sendExtensionMessage({
+            type: 'via-gallery:webp-header',
+            requestId,
+            url,
+            minBytes: safeMinBytes
+        })
+            .then((response) => {
+                if (!response || !response.ok || !Array.isArray(response.bytes) || response.bytes.length === 0) {
+                    finish(null);
+                    return;
+                }
+                finish(Uint8Array.from(response.bytes));
+            })
+            .catch(() => {
+                finish(null);
+            });
+    });
+}
+
+function createChromiumAdapter() {
+    return {
+        target: 'chromium',
+        showFloatingLauncher: true,
+        registerEntryPoint(onToggle) {
+            if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.onMessage) return;
+            chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+                if (!message || message.type !== 'via-gallery:toggle') return;
+                if (sender?.id && chrome.runtime?.id && sender.id !== chrome.runtime.id) return;
+                onToggle();
+                if (typeof sendResponse === 'function') {
+                    sendResponse({ ok: true });
+                }
+            });
+        },
+        downloadMedia(url, filename, showToast) {
+            if (/^(blob:|data:)/i.test(url)) {
+                fallbackDownloadOrOpen(url, filename);
+                showToast('Download requested.');
+                return Promise.resolve({ ok: true });
+            }
+            if (typeof chrome === 'undefined' || !chrome.runtime || typeof chrome.runtime.sendMessage !== 'function') {
+                showToast('Download unavailable here; opening the original media source.');
+                fallbackDownloadOrOpen(url, filename);
+                return Promise.resolve({ ok: false, fallbackOpened: true });
+            }
+
+            showToast('Starting download…');
+            return sendExtensionMessage({
+                type: 'via-gallery:download',
+                url,
+                filename
+            })
+                .then((response) => {
+                    if (response && response.ok) {
+                        showToast('Download started.');
+                        return { ok: true, downloadId: response.downloadId };
+                    }
+                    showToast('Direct download failed; opening the original media source.');
+                    fallbackDownloadOrOpen(url, filename);
+                    return { ok: false, fallbackOpened: true };
+                })
+                .catch(() => {
+                    showToast('Download unavailable here; opening the original media source.');
+                    fallbackDownloadOrOpen(url, filename);
+                    return { ok: false, fallbackOpened: true };
+                });
+        },
+        fetchHeaderBytes(url, minBytes = WEBP_HEADER_MIN_BYTES, controller = null) {
+            return fetchBytesViaExtension(url, minBytes, controller);
+        }
+    };
+}

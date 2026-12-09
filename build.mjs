@@ -6,7 +6,37 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
-const version = pkg.version || '1.2.2';
+const version = pkg.version || '1.3.0';
+
+const coreFiles = [
+    'src/core/constants.js',
+    'src/core/state.js',
+    'src/core/webp-prober.js',
+    'src/core/discovery.js',
+    'src/core/grid.js',
+    'src/core/viewer.js',
+    'src/core/template.js',
+    'src/core/app.js'
+];
+
+const userscriptFiles = [
+    ...coreFiles,
+    'src/adapters/userscript.js',
+    'src/entries/userscript.entry.js'
+];
+
+const chromiumContentFiles = [
+    ...coreFiles,
+    'src/adapters/chromium.js',
+    'src/entries/chromium.entry.js'
+];
+
+const iconFiles = [
+    'icon-16.png',
+    'icon-32.png',
+    'icon-48.png',
+    'icon-128.png'
+];
 
 const userscriptHeader = `// ==UserScript==
 // @name         Via Gallery
@@ -22,46 +52,151 @@ const userscriptHeader = `// ==UserScript==
 // @connect      *
 // ==/UserScript==`;
 
-const moduleOrder = [
-    'src/core/constants.js',
-    'src/core/state.js',
-    'src/core/webp-prober.js',
-    'src/core/discovery.js',
-    'src/core/grid.js',
-    'src/core/viewer.js',
-    'src/core/template.js',
-    'src/core/app.js',
-    'src/adapters/userscript.js',
-    'src/entries/userscript.entry.js'
-];
-
-const body = moduleOrder
-    .map((relPath) => {
-        const content = fs.readFileSync(path.join(__dirname, relPath), 'utf8').trim();
-        return `    // --- ${relPath} ---
-${indentBlock(content, 4)}`;
-    })
-    .join('\n\n');
-
-const output = `${userscriptHeader}
-
-(function () {
-    'use strict';
-
-${body}
-})();
-`;
-
-const distDir = path.join(__dirname, 'dist');
-fs.mkdirSync(distDir, { recursive: true });
-const outFile = path.join(distDir, 'via-gallery.user.js');
-fs.writeFileSync(outFile, output, 'utf8');
-console.log(`Built ${path.relative(__dirname, outFile)} (v${version})`);
-
 function indentBlock(text, spaces) {
     const pad = ' '.repeat(spaces);
     return text
         .split(/\r?\n/)
         .map((line) => (line.length > 0 ? pad + line : ''))
         .join('\n');
+}
+
+function bundleModules(moduleOrder) {
+    const body = moduleOrder
+        .map((relPath) => {
+            const content = fs.readFileSync(path.join(__dirname, relPath), 'utf8').trim();
+            return `    // --- ${relPath} ---
+${indentBlock(content, 4)}`;
+        })
+        .join('\n\n');
+
+    return `(function () {
+    'use strict';
+
+${body}
+})();
+`;
+}
+
+function buildUserscript() {
+    const distDir = path.join(__dirname, 'dist');
+    fs.mkdirSync(distDir, { recursive: true });
+    const outFile = path.join(distDir, 'via-gallery.user.js');
+    const output = `${userscriptHeader}\n\n${bundleModules(userscriptFiles)}`;
+    fs.writeFileSync(outFile, output, 'utf8');
+    console.log(`Built ${path.relative(__dirname, outFile)} (v${version})`);
+}
+
+function buildChromium() {
+    const chromiumDir = path.join(__dirname, 'dist', 'chromium');
+    fs.rmSync(chromiumDir, { recursive: true, force: true });
+    fs.mkdirSync(path.join(chromiumDir, 'icons'), { recursive: true });
+
+    const contentOutFile = path.join(chromiumDir, 'content.js');
+    fs.writeFileSync(contentOutFile, bundleModules(chromiumContentFiles), 'utf8');
+
+    const swSrc = path.join(__dirname, 'src', 'extension', 'service-worker.js');
+    const swDst = path.join(chromiumDir, 'service-worker.js');
+    fs.copyFileSync(swSrc, swDst);
+
+    const manifestTemplatePath = path.join(__dirname, 'src', 'extension', 'manifest.template.json');
+    const manifestObj = JSON.parse(fs.readFileSync(manifestTemplatePath, 'utf8'));
+    manifestObj.version = version;
+    const manifestOutFile = path.join(chromiumDir, 'manifest.json');
+    fs.writeFileSync(manifestOutFile, `${JSON.stringify(manifestObj, null, 2)}\n`, 'utf8');
+
+    for (const iconFile of iconFiles) {
+        const iconSrc = path.join(__dirname, 'assets', 'icons', iconFile);
+        const iconDst = path.join(chromiumDir, 'icons', iconFile);
+        fs.copyFileSync(iconSrc, iconDst);
+    }
+
+    console.log(`Built ${path.relative(__dirname, chromiumDir)}/ (v${version})`);
+}
+
+function validateBuild() {
+    const errors = [];
+    const userscriptPath = path.join(__dirname, 'dist', 'via-gallery.user.js');
+    const chromiumDir = path.join(__dirname, 'dist', 'chromium');
+    const manifestPath = path.join(chromiumDir, 'manifest.json');
+    const contentPath = path.join(chromiumDir, 'content.js');
+    const swPath = path.join(chromiumDir, 'service-worker.js');
+
+    if (!fs.existsSync(userscriptPath)) {
+        errors.push('Missing dist/via-gallery.user.js');
+    } else {
+        const userscript = fs.readFileSync(userscriptPath, 'utf8');
+        if (!userscript.includes(`@version      ${version}`)) {
+            errors.push(`dist/via-gallery.user.js missing @version ${version}`);
+        }
+        for (const grant of ['GM_download', 'GM_registerMenuCommand', 'GM_xmlhttpRequest']) {
+            if (!userscript.includes(`// @grant        ${grant}`)) {
+                errors.push(`dist/via-gallery.user.js missing @grant ${grant}`);
+            }
+        }
+    }
+
+    if (!fs.existsSync(manifestPath)) {
+        errors.push('Missing dist/chromium/manifest.json');
+    } else {
+        try {
+            const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+            if (manifest.manifest_version !== 3) errors.push('manifest_version must be 3');
+            if (manifest.version !== version) errors.push(`manifest.json version (${manifest.version}) !== ${version}`);
+            if (!manifest.background?.service_worker || !fs.existsSync(path.join(chromiumDir, manifest.background.service_worker))) {
+                errors.push('Manifest service_worker file missing');
+            }
+            for (const iconRel of Object.values(manifest.icons || {})) {
+                if (!fs.existsSync(path.join(chromiumDir, iconRel))) {
+                    errors.push(`Manifest icon missing: ${iconRel}`);
+                }
+            }
+            for (const cs of manifest.content_scripts || []) {
+                for (const jsRel of cs.js || []) {
+                    if (!fs.existsSync(path.join(chromiumDir, jsRel))) {
+                        errors.push(`Manifest content_script missing: ${jsRel}`);
+                    }
+                }
+            }
+        } catch (error) {
+            errors.push(`Invalid dist/chromium/manifest.json: ${error.message}`);
+        }
+    }
+
+    for (const [label, filePath] of [['dist/chromium/content.js', contentPath], ['dist/chromium/service-worker.js', swPath]]) {
+        if (!fs.existsSync(filePath)) {
+            errors.push(`Missing ${label}`);
+        } else {
+            const code = fs.readFileSync(filePath, 'utf8');
+            if (/==UserScript==|\bGM_[a-zA-Z0-9_]+/.test(code)) {
+                errors.push(`${label} must not contain userscript metadata or GM_* APIs`);
+            }
+        }
+    }
+
+    if (errors.length > 0) {
+        console.error('Build validation failed:\n - ' + errors.join('\n - '));
+        process.exit(1);
+    }
+    console.log(`Validated Via Gallery v${version} distributions.`);
+}
+
+const args = process.argv.slice(2);
+const targetArg = args.find((arg) => arg.startsWith('--target='));
+const target = targetArg ? targetArg.slice('--target='.length) : (args.find((arg) => !arg.startsWith('--')) || 'all');
+const shouldValidate = args.includes('--validate');
+
+if (target === 'all') {
+    buildUserscript();
+    buildChromium();
+} else if (target === 'userscript') {
+    buildUserscript();
+} else if (target === 'chromium') {
+    buildChromium();
+} else {
+    console.error(`Unknown build target: ${target}`);
+    process.exit(1);
+}
+
+if (shouldValidate) {
+    validateBuild();
 }

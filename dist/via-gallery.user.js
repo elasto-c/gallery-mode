@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Via Gallery
 // @namespace    https://viayoo.com/userscripts/via-gallery
-// @version      1.2.2
+// @version      1.3.0
 // @description  Turn the current webpage's images, GIFs, animated WebPs and videos into a clean, touch- and desktop-accessible media gallery.
 // @author       OpenAI
 // @match        *://*/*

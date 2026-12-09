@@ -1,0 +1,1 @@
+initViaGallery(createChromiumAdapter());

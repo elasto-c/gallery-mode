@@ -1,8 +1,10 @@
 # Via Gallery
 
-Via Gallery turns the images, GIFs, animated WebPs, and directly discoverable videos on the current webpage into a clean, touch- and desktop-accessible media collection.
+Via Gallery turns the images, GIFs, animated WebPs, and directly discoverable videos on the current webpage into a clean, touch- and desktop-accessible media collection. It is available both as a userscript and as a Chromium Manifest V3 browser extension.
 
 ## Installation
+
+> **Note:** If you switch between the userscript and the Chromium extension, disable or remove the other copy so only one distribution runs on a webpage at a time.
 
 ### Pre-built userscript
 
@@ -18,9 +20,20 @@ Install `dist/via-gallery.user.js` directly in your browser's userscript manager
 
 The userscript manager also receives an **Open Via Gallery** menu command when `GM_registerMenuCommand` is available.
 
+### Chromium extension (unpacked)
+
+Load `dist/chromium/` directly in Chrome, Edge, Brave, or another Chromium-based browser:
+
+1. Build the project (`npm run build`) or use the pre-built `dist/chromium/` directory.
+2. Open `chrome://extensions` in your browser and enable **Developer mode**.
+3. Click **Load unpacked** and select the `dist/chromium/` folder.
+4. Visit any HTTP or HTTPS webpage containing eligible media:
+   - Click the **Via Gallery** toolbar icon to toggle the gallery open or closed, or
+   - Click the floating launcher button on the page once eligible media is discovered.
+
 ### Building from source
 
-Via Gallery is organized into modular ES modules under `src/` and bundled into `dist/via-gallery.user.js` by a zero-dependency Node build script (`build.mjs`):
+Via Gallery is organized into a shared core (`src/core/`) with separate platform adapters and entry points under `src/adapters/`, `src/entries/`, and `src/extension/`, bundled by a zero-dependency Node build script (`build.mjs`):
 
 ```bash
 git clone https://github.com/<your-username>/via-gallery.git
@@ -28,7 +41,12 @@ cd via-gallery
 node build.mjs
 ```
 
-`npm run build` runs the same command.
+Available npm scripts:
+
+- `npm run build` — builds both `dist/via-gallery.user.js` and `dist/chromium/`.
+- `npm run build:userscript` — builds only `dist/via-gallery.user.js`.
+- `npm run build:chromium` — builds only `dist/chromium/`.
+- `npm run validate` — validates the generated userscript, extension manifest, icons, and bundle boundaries.
 
 ## Repository layout
 
@@ -38,6 +56,12 @@ via-gallery/
 ├── package.json
 ├── build.mjs
 ├── README.md
+├── assets/
+│   └── icons/
+│       ├── icon-16.png
+│       ├── icon-32.png
+│       ├── icon-48.png
+│       └── icon-128.png
 ├── src/
 │   ├── core/
 │   │   ├── constants.js
@@ -49,12 +73,33 @@ via-gallery/
 │   │   ├── template.js
 │   │   └── app.js
 │   ├── adapters/
-│   │   └── userscript.js
-│   └── entries/
-│       └── userscript.entry.js
+│   │   ├── userscript.js
+│   │   └── chromium.js
+│   ├── entries/
+│   │   ├── userscript.entry.js
+│   │   └── chromium.entry.js
+│   └── extension/
+│       ├── manifest.template.json
+│       └── service-worker.js
 └── dist/
-    └── via-gallery.user.js
+    ├── via-gallery.user.js
+    └── chromium/
+        ├── manifest.json
+        ├── content.js
+        ├── service-worker.js
+        └── icons/
+            ├── icon-16.png
+            ├── icon-32.png
+            ├── icon-48.png
+            └── icon-128.png
 ```
+
+## Extension permissions
+
+The Chromium Manifest V3 extension requests only the permissions required to match Via Gallery's existing capabilities:
+
+- **`downloads`:** Initiates direct media downloads through Chrome's Downloads API while preserving original file extensions (`.webp`, `.gif`, `.mp4`, `.jpg`, `.png`, etc.), falling back to page-level links for `blob:` and `data:` sources.
+- **`*://*/*` host access:** Allows the content script to discover media on arbitrary HTTP(S) webpages and lets the background service worker inspect the first 21–32 header bytes of cross-origin `.webp` assets (`Range: bytes=0-31`) to detect animated WebP files when image CDNs omit CORS headers.
 
 ## Features
 
@@ -62,7 +107,7 @@ via-gallery/
 
 - **Comprehensive DOM discovery:** Scans `<img>`, `<picture>`, `<video>`, `<source>`, lazy-loading attributes, `srcset` descriptors, and direct media links, updating incrementally via `MutationObserver`.
 - **Strict animated classification:** Only `.gif` (`data:image/gif`) and header-verified animated `.webp` (`data:image/webp`) files are classified as animated GIFs; static `.webp` images and extensionless URLs remain standard images.
-- **21-byte RIFF `VP8X` inspection:** Verifies WebP animation via `Range: bytes=0-31` requests with immediate stream cancellation (falling back to `GM_xmlhttpRequest` when CORS headers are omitted), deduplicated and capped at 4 concurrent probes.
+- **21-byte RIFF `VP8X` inspection:** Verifies WebP animation via `Range: bytes=0-31` requests with immediate stream cancellation (falling back to `GM_xmlhttpRequest` in the userscript or the extension service worker in Chromium when CORS headers are omitted), deduplicated and capped at 4 concurrent probes.
 - **Original filename preservation:** Downloads keep their native extensions (`.gif`, `.webp`, `.jpg`, `.png`, `.mp4`, etc.).
 
 ### Gallery & Details
@@ -96,6 +141,7 @@ via-gallery/
 
 ## Version history
 
+- **1.3.0** — Dual-distribution release adding a Chromium Manifest V3 browser extension (`dist/chromium/`) alongside the userscript (`dist/via-gallery.user.js`), sharing the unchanged `src/core/` gallery engine via a new Chromium adapter, content-script entry point, toolbar toggle action, service-worker WebP header inspection, and `chrome.downloads` integration.
 - **1.2.2** — Desktop and keyboard Lightroom accessibility: edge Previous/Next pointer controls, cursor-anchored mouse wheel zoom, double-click zoom toggle, click-and-drag panning, keyboard shortcuts (`Home`/`End`, `PageUp`/`PageDown`, `+`/`-`/`0`, zoomed arrow panning, `D`, `H`), high-contrast `:focus-visible` focus rings, focus preservation on close, and polite `aria-live` viewer announcements.
 - **1.2.1** — Animated `.webp` classification via 21-byte RIFF `VP8X` header inspection, strict `.gif` / animated `.webp` GIF rules, `.webp` download filename preservation, and modular `src/` + `build.mjs` build pipeline.
 - **1.2.0** — Native GIF support with static-by-default grid previews, optional grid playback, earlier availability, incremental rendering, targeted discovery, lifecycle and accessibility hardening.
