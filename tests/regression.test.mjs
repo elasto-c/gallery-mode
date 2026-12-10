@@ -8,6 +8,7 @@ const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const read = (relativePath) => fs.readFileSync(path.join(root, relativePath), 'utf8');
 
 const context = vm.createContext({
+    URL,
     Node: { DOCUMENT_POSITION_PRECEDING: 2, DOCUMENT_POSITION_FOLLOWING: 4 },
     MAX_GIF_PREVIEW_CACHE: 32,
     MIN_MASONRY_TILE_WIDTH: 64
@@ -165,6 +166,25 @@ for (const [orientation, expected] of [
     assert.deepEqual(filtered(), expected, `${orientation} must contain only known matching records`);
 }
 
+// D1 collection composition uses the unfiltered, duplicate-adjusted collection and the authoritative classifier.
+const compositionDuplicate = makeRecord({ src: portrait.src, width: 900, height: 300, order: 5 });
+const compositionVideo = makeRecord({ src: 'https://media.test/clip.mp4', type: 'video', width: 1920, height: 1080, order: 6 });
+setState([portrait, landscape, square, unknown, compositionDuplicate, compositionVideo], {
+    excludeDuplicates: true,
+    mediaType: 'video', orientation: 'portrait', minWidth: 2500, minHeight: 2000
+});
+const composition = JSON.parse(JSON.stringify(vm.runInContext('collectionComposition(collectionRecords())', context)));
+assert.deepEqual(composition, {
+    total: 5, images: 4, videos: 1,
+    portrait: 1, landscape: 1, square: 1, unknown: 1
+}, 'composition is unfiltered, uses duplicate-excluded records, and classifies images only');
+assert.equal(composition.portrait + composition.landscape + composition.square + composition.unknown, composition.images,
+    'image orientation categories must account for every image');
+stateRef.excludeDuplicates = false;
+const compositionWithDuplicates = JSON.parse(JSON.stringify(vm.runInContext('collectionComposition(collectionRecords())', context)));
+assert.equal(compositionWithDuplicates.total, 6, 'composition reflects the current duplicate-exclusion preference');
+assert.equal(compositionWithDuplicates.images, 5);
+
 // Minimum dimensions are strict when active, while Hide tiny retains its original semantics.
 const exactlyWide = makeRecord({ src: 'https://media.test/800.jpg', width: 800, height: 600, order: 1 });
 const belowWide = makeRecord({ src: 'https://media.test/799.jpg', width: 799, height: 600, order: 2 });
@@ -269,36 +289,65 @@ assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext('normalizePreferences
 context.__badPrefs = { playGifsInGrid: 'yes', hideSmall: 1, masonryDensity: 'extreme', mediaType: 'audio', orientation: 'diagonal', minWidth: 'bad', minHeight: -500 };
 assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext('normalizePreferences(globalThis.__badPrefs)', context))), defaults, 'malformed and unknown preference values must fall back to defaults');
 
-// Both platform adapters read and write preferences through installation-scoped storage.
-let userscriptStore = { masonryDensity: 'dense', playGifsInGrid: true };
-context.__userscriptStore = userscriptStore;
+// Theme preferences are validated and keyed by an exact normalized HTTP(S) origin.
+assert.equal(vm.runInContext("normalizeThemePreference('dark')", context), 'dark');
+assert.equal(vm.runInContext("normalizeThemePreference('light')", context), 'light');
+assert.equal(vm.runInContext("normalizeThemePreference('unexpected')", context), 'system');
+assert.equal(vm.runInContext("siteThemeStorageKey('https://example.test')", context), 'via-gallery.theme.v1:https://example.test');
+assert.equal(vm.runInContext("siteThemeStorageKey('http://example.test')", context), 'via-gallery.theme.v1:http://example.test');
+assert.equal(vm.runInContext("siteThemeStorageKey('https://example.test:8443')", context), 'via-gallery.theme.v1:https://example.test:8443');
+assert.notEqual(vm.runInContext("siteThemeStorageKey('https://one.example.test')", context), vm.runInContext("siteThemeStorageKey('https://example.test')", context));
+assert.equal(vm.runInContext("siteThemeStorageKey('https://example.test/path')", context), null, 'a path is not a site origin');
+assert.equal(vm.runInContext("siteThemeStorageKey('file:///tmp/page.html')", context), null, 'opaque/non-web origins are not persisted');
+assert.equal(vm.runInContext("preferenceSnapshot({ ...DEFAULT_PREFERENCES, themePreference: 'dark' }).themePreference", context), undefined,
+    'site-specific theme must not leak into the installation-wide preference snapshot');
+
+// Both platform adapters read and write global preferences and origin-scoped theme independently.
+const initialUserscriptPrefs = { masonryDensity: 'dense', playGifsInGrid: true };
+context.__userscriptStore = { 'via-gallery.preferences.v1': initialUserscriptPrefs };
 vm.runInContext(`
-    GM_getValue = (key, fallback) => globalThis.__userscriptStore ?? fallback;
-    GM_setValue = (key, value) => { globalThis.__userscriptStore = value; };
+    GM_getValue = (key, fallback) => Object.prototype.hasOwnProperty.call(globalThis.__userscriptStore, key)
+        ? globalThis.__userscriptStore[key] : fallback;
+    GM_setValue = (key, value) => { globalThis.__userscriptStore[key] = value; };
 `, context);
 vm.runInContext(read('src/adapters/userscript.js'), context, { filename: 'userscript adapter test context' });
 const userscriptRuntimeAdapter = vm.runInContext('createUserscriptAdapter()', context);
-assert.deepEqual(JSON.parse(JSON.stringify(await userscriptRuntimeAdapter.loadPreferences())), userscriptStore);
+assert.deepEqual(JSON.parse(JSON.stringify(await userscriptRuntimeAdapter.loadPreferences())), initialUserscriptPrefs);
 const updatedUserscriptPrefs = { playGifsInGrid: false, masonryDensity: 'large' };
 await userscriptRuntimeAdapter.savePreferences(updatedUserscriptPrefs);
-assert.deepEqual(JSON.parse(JSON.stringify(context.__userscriptStore)), updatedUserscriptPrefs);
+assert.deepEqual(JSON.parse(JSON.stringify(context.__userscriptStore['via-gallery.preferences.v1'])), updatedUserscriptPrefs);
+assert.equal(await userscriptRuntimeAdapter.loadSiteTheme('https://one.test'), null);
+await userscriptRuntimeAdapter.saveSiteTheme('https://one.test', 'dark');
+await userscriptRuntimeAdapter.saveSiteTheme('https://two.test', 'light');
+assert.equal(await userscriptRuntimeAdapter.loadSiteTheme('https://one.test'), 'dark');
+assert.equal(await userscriptRuntimeAdapter.loadSiteTheme('https://two.test'), 'light');
+assert.equal(context.__userscriptStore['via-gallery.theme.v1:https://one.test'], 'dark');
+assert.equal(context.__userscriptStore['via-gallery.theme.v1:https://two.test'], 'light');
+assert.equal(await userscriptRuntimeAdapter.loadSiteTheme('https://one.test/path'), null, 'invalid origin arguments must not access persisted preferences');
 
-context.__chromeStore = { hideSmall: false, orientation: 'portrait' };
+context.__chromeStore = { 'via-gallery.preferences.v1': { hideSmall: false, orientation: 'portrait' } };
 context.chrome = {
     storage: {
         local: {
-            get(key, callback) { callback({ [key]: context.__chromeStore }); },
-            set(values, callback) { context.__chromeStore = values['via-gallery.preferences.v1']; callback(); }
+            get(key, callback) { callback(Object.prototype.hasOwnProperty.call(context.__chromeStore, key) ? { [key]: context.__chromeStore[key] } : {}); },
+            set(values, callback) { Object.assign(context.__chromeStore, values); callback(); }
         }
     },
     runtime: { lastError: null }
 };
 vm.runInContext(read('src/adapters/chromium.js'), context, { filename: 'Chromium adapter test context' });
 const chromiumRuntimeAdapter = vm.runInContext('createChromiumAdapter()', context);
-assert.deepEqual(JSON.parse(JSON.stringify(await chromiumRuntimeAdapter.loadPreferences())), context.__chromeStore);
+assert.deepEqual(JSON.parse(JSON.stringify(await chromiumRuntimeAdapter.loadPreferences())), context.__chromeStore['via-gallery.preferences.v1']);
 const updatedChromiumPrefs = { hideSmall: true, masonryDensity: 'dense' };
 await chromiumRuntimeAdapter.savePreferences(updatedChromiumPrefs);
-assert.deepEqual(JSON.parse(JSON.stringify(context.__chromeStore)), updatedChromiumPrefs);
+assert.deepEqual(JSON.parse(JSON.stringify(context.__chromeStore['via-gallery.preferences.v1'])), updatedChromiumPrefs);
+assert.equal(await chromiumRuntimeAdapter.loadSiteTheme('https://one.test'), null);
+await chromiumRuntimeAdapter.saveSiteTheme('https://one.test', 'dark');
+await chromiumRuntimeAdapter.saveSiteTheme('https://two.test', 'light');
+assert.equal(await chromiumRuntimeAdapter.loadSiteTheme('https://one.test'), 'dark');
+assert.equal(await chromiumRuntimeAdapter.loadSiteTheme('https://two.test'), 'light');
+assert.equal(context.__chromeStore['via-gallery.theme.v1:https://one.test'], 'dark');
+assert.equal(context.__chromeStore['via-gallery.theme.v1:https://two.test'], 'light');
 
 // Source-level integration contracts for browser features and lifecycle boundaries.
 const app = read('src/core/app.js');
@@ -312,7 +361,8 @@ const manifestTemplate = JSON.parse(read('src/extension/manifest.template.json')
 const build = read('build.mjs');
 const readme = read('README.md');
 
-assert.match(app, /await adapter\.loadPreferences\?\./, 'preferences must load before UI construction');
+assert.match(app, /await Promise\.allSettled\(/, 'preferences must load before UI construction');
+assert.ok(app.indexOf('await Promise.allSettled(') < app.indexOf('document.createElement(\'div\')'), 'theme and preferences resolve before the host becomes visible');
 assert.match(app, /schedulePreferenceSave\(/, 'preference changes must be persisted');
 assert.match(app, /closeGallery\(\);[\s\S]*?element\.scrollIntoView/, 'Find on page must restore/close the gallery before page scrolling');
 assert.match(app, /highlightPageElement\(element\)/, 'Find on page must temporarily highlight the source element');
@@ -365,8 +415,44 @@ assert.doesNotMatch(chromiumAdapter, /localStorage/);
 assert.match(build, /GM_getValue/);
 assert.match(build, /GM_setValue/);
 assert.match(build, /storage/);
-assert.match(readme, /1\.3\.3/);
+assert.match(readme, /1\.3\.4/);
 assert.match(readme, /masonry density/i);
 assert.match(readme, /remember.*preferences|persistent preferences/i);
 
-console.log('Passed Via Gallery v1.3.3 regression checks: intrinsic dimension pairs, symmetric orientation boundaries, strict unknown-dimension filtering, async metadata eligibility, minimum-size/tiny semantics, type-scoped duplicates, AND filter composition, document order, 1–4-column modulo masonry, responsive density mappings, preference validation and both platform storage adapters, and feature integration contracts.');
+// v1.3.4 D1, close control, viewer spacing, reticle, and complete per-site appearance integration.
+assert.match(grid, /function collectionComposition\(records = collectionRecords\(\)\)/);
+assert.match(grid, /composition\[orientationOf\(record\)\] \+= 1/);
+assert.match(app, /const composition = collectionComposition\(collection\)/, 'composition must be based on the full collection, not filtered records');
+assert.match(app, /statUnknownOrientation/);
+assert.match(template, /role="group" aria-labelledby="compositionHeading"/);
+for (const id of ['statPortrait', 'statLandscape', 'statSquare', 'statUnknownOrientation']) assert.match(template, new RegExp(`id="${id}"`));
+assert.match(template, /counts use the current collection/i);
+assert.match(template, /class="launcher app-close"[^>]*aria-label="Close Via Gallery"/);
+assert.match(template, /\.app-close\s*\{[^}]*position:\s*absolute[^}]*right:\s*max\(16px,\s*env\(safe-area-inset-right\)\)[^}]*bottom:\s*max\(18px,\s*env\(safe-area-inset-bottom\)\)/);
+assert.match(app, /appClose\.addEventListener\('click', \(\) => closeGallery\(\)\)/);
+assert.match(template, /\.viewer-top\s*\{[^}]*column-gap:\s*7px/);
+assert.match(template, /<circle cx="12" cy="12" r="6\.4"\/><path d="M9\.5 2\.5h5M21\.5 9\.5v5M9\.5 21\.5h5M2\.5 9\.5v5"\/>/);
+const locateStart = template.indexOf('id="viewerLocate"');
+const locateButton = template.slice(locateStart, template.indexOf('</button>', locateStart));
+assert.match(locateButton, /stroke-width="1\.9"/);
+assert.match(template, /:host\(\[data-theme="dark"\]\)/);
+assert.match(template, /Unknown means image dimensions are unavailable/);
+assert.match(template, /Remembered separately for each site origin/);
+assert.match(template, /--vg-app-bg:/);
+assert.match(template, /--vg-viewer-top-gradient:/);
+assert.match(template, /id="themeMode"[\s\S]*?value="system"[\s\S]*?value="light"[\s\S]*?value="dark"/);
+assert.match(app, /matchMedia\('\(prefers-color-scheme: dark\)'\)/);
+assert.match(app, /state\.themePreference === 'system'/);
+assert.match(app, /adapter\.loadSiteTheme\(themeSiteOrigin\)/);
+assert.match(app, /adapter\.saveSiteTheme\(themeSiteOrigin, preference\)/);
+assert.match(app, /host\.setAttribute\('data-theme', resolved\)/);
+assert.match(state, /SITE_THEME_STORAGE_PREFIX/);
+assert.match(state, /url\.origin !== origin/);
+assert.match(userscriptAdapter, /function loadUserscriptSiteTheme/);
+assert.match(userscriptAdapter, /function saveUserscriptSiteTheme/);
+assert.match(chromiumAdapter, /function loadChromiumSiteTheme/);
+assert.match(chromiumAdapter, /function saveChromiumSiteTheme/);
+assert.match(readme, /per site origin|site-specific theme|per-site theme/i);
+assert.match(readme, /Collection composition/i);
+
+console.log('Passed Via Gallery v1.3.4 regression checks: existing filter/masonry/viewer contracts, D1 composition counts, accessible close control, exact viewer spacing and reticle geometry, Light/Dark/System theme tokens, origin-scoped persistence in userscript and Chromium adapters, and per-site storage isolation.');

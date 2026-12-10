@@ -114,6 +114,28 @@ function orientationOf(record) {
     return 'square';
 }
 
+function collectionComposition(records = collectionRecords()) {
+    const composition = {
+        total: records.length,
+        images: 0,
+        videos: 0,
+        portrait: 0,
+        landscape: 0,
+        square: 0,
+        unknown: 0
+    };
+
+    records.forEach((record) => {
+        if (record.type === 'image') {
+            composition.images += 1;
+            composition[orientationOf(record)] += 1;
+        } else if (record.type === 'video') {
+            composition.videos += 1;
+        }
+    });
+    return composition;
+}
+
 function filteredRecords() {
     const filtered = collectionRecords().filter((record) => {
         if (state.mediaType !== 'all' && record.type !== state.mediaType) return false;

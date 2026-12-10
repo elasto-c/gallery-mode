@@ -110,10 +110,47 @@ function saveChromiumPreferences(preferences) {
     });
 }
 
+function loadChromiumSiteTheme(origin) {
+    const key = siteThemeStorageKey(origin);
+    if (!key || typeof chrome === 'undefined' || !chrome.storage?.local || typeof chrome.storage.local.get !== 'function') {
+        return Promise.resolve(null);
+    }
+    return new Promise((resolve) => {
+        try {
+            chrome.storage.local.get(key, (result) => {
+                const lastError = chrome.runtime?.lastError;
+                resolve(lastError ? null : (result?.[key] ?? null));
+            });
+        } catch (_) {
+            resolve(null);
+        }
+    });
+}
+
+function saveChromiumSiteTheme(origin, theme) {
+    const key = siteThemeStorageKey(origin);
+    if (!key || typeof chrome === 'undefined' || !chrome.storage?.local || typeof chrome.storage.local.set !== 'function') {
+        return Promise.resolve(false);
+    }
+    return new Promise((resolve, reject) => {
+        try {
+            chrome.storage.local.set({ [key]: normalizeThemePreference(theme) }, () => {
+                const lastError = chrome.runtime?.lastError;
+                if (lastError) reject(new Error(lastError.message || 'Theme storage failed'));
+                else resolve(true);
+            });
+        } catch (error) {
+            reject(error);
+        }
+    });
+}
+
 function createChromiumAdapter() {
     return {
         loadPreferences: loadChromiumPreferences,
         savePreferences: saveChromiumPreferences,
+        loadSiteTheme: loadChromiumSiteTheme,
+        saveSiteTheme: saveChromiumSiteTheme,
         target: 'chromium',
         showFloatingLauncher: true,
         registerEntryPoint(onToggle) {

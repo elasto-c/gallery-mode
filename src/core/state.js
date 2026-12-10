@@ -1,4 +1,20 @@
 const PREFERENCE_STORAGE_KEY = 'via-gallery.preferences.v1';
+const SITE_THEME_STORAGE_PREFIX = 'via-gallery.theme.v1:';
+
+function normalizeThemePreference(value) {
+    return value === 'light' || value === 'dark' || value === 'system' ? value : 'system';
+}
+
+function siteThemeStorageKey(origin) {
+    if (typeof origin !== 'string' || !origin) return null;
+    try {
+        const url = new URL(origin);
+        if (!['http:', 'https:'].includes(url.protocol) || url.origin === 'null' || url.origin !== origin) return null;
+        return `${SITE_THEME_STORAGE_PREFIX}${url.origin}`;
+    } catch (_) {
+        return null;
+    }
+}
 const DEFAULT_PREFERENCES = Object.freeze({
     playGifsInGrid: false,
     hideSmall: true,
@@ -49,6 +65,7 @@ const state = {
     gifPreviewCache: new Map(),
     masonryColumnCount: 0,
     masonryDensity: DEFAULT_PREFERENCES.masonryDensity,
+    themePreference: 'system',
     activeTab: 'grid',
     viewerIndex: 0,
     filteredRecords: [],

@@ -211,6 +211,21 @@ function validateBuild() {
     if (!serviceWorkerCode.includes('via-gallery:webp-header')) errors.push('Chromium service worker is missing WebP header inspection');
     if (!serviceWorkerCode.includes('chrome.downloads.download')) errors.push('Chromium service worker is missing Downloads API integration');
 
+    const v134RequiredFragments = [
+        ['collectionComposition', 'function collectionComposition('],
+        ['collection summary UI', 'id=\"compositionSummary\"'],
+        ['Grid/Details close control', 'id=\"appClose\"'],
+        ['7px viewer counter spacing', 'column-gap: 7px'],
+        ['theme selector', 'id=\"themeMode\"'],
+        ['per-site theme storage', 'via-gallery.theme.v1:'],
+        ['system appearance support', 'prefers-color-scheme: dark'],
+        ['reticle icon geometry', 'M9.5 2.5h5M21.5 9.5v5M9.5 21.5h5M2.5 9.5v5']
+    ];
+    for (const [feature, fragment] of v134RequiredFragments) {
+        if (!userscriptCode.includes(fragment)) errors.push(`Userscript bundle is missing v1.3.4 ${feature}`);
+        if (!chromiumContentCode.includes(fragment)) errors.push(`Chromium content bundle is missing v1.3.4 ${feature}`);
+    }
+
     if (errors.length > 0) {
         console.error('Build validation failed:\n - ' + errors.join('\n - '));
         process.exit(1);

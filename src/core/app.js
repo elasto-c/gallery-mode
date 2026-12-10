@@ -1,20 +1,40 @@
 async function initViaGallery(adapter) {
     if (document.getElementById('via-gallery-host')) return;
 
+    let themeSiteOrigin = null;
     try {
-        const savedPreferences = await adapter.loadPreferences?.();
-        Object.assign(state, normalizePreferences(savedPreferences));
-    } catch (_) {
-        Object.assign(state, normalizePreferences(null));
-    }
+        const pageURL = new URL(window.location.href);
+        if (['http:', 'https:'].includes(pageURL.protocol) && pageURL.origin !== 'null') {
+            themeSiteOrigin = pageURL.origin;
+        }
+    } catch (_) { /* Opaque or unavailable origins use System without persistence. */ }
 
-    const webpProber = createWebpAnimationProber(adapter);
+    const [preferencesResult, siteThemeResult] = await Promise.allSettled([
+        Promise.resolve().then(() => adapter.loadPreferences?.() ?? null),
+        Promise.resolve().then(() => (
+            themeSiteOrigin && typeof adapter.loadSiteTheme === 'function'
+                ? adapter.loadSiteTheme(themeSiteOrigin)
+                : null
+        ))
+    ]);
+    Object.assign(state, normalizePreferences(preferencesResult.status === 'fulfilled' ? preferencesResult.value : null));
+    state.themePreference = normalizeThemePreference(siteThemeResult.status === 'fulfilled' ? siteThemeResult.value : null);
+
+    const systemThemeQuery = typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-color-scheme: dark)')
+        : null;
 
     const host = document.createElement('div');
     host.id = 'via-gallery-host';
     host.setAttribute('data-via-gallery', '');
     const shadow = host.attachShadow({ mode: 'open' });
     shadow.innerHTML = GALLERY_SHADOW_TEMPLATE;
+    const initialResolvedTheme = state.themePreference === 'system'
+        ? (systemThemeQuery?.matches ? 'dark' : 'light')
+        : state.themePreference;
+    host.setAttribute('data-theme', initialResolvedTheme);
+    host.setAttribute('data-theme-mode', state.themePreference);
+    host.style.colorScheme = initialResolvedTheme;
 
     (document.documentElement || document.body).appendChild(host);
 
@@ -43,13 +63,54 @@ async function initViaGallery(adapter) {
     const viewerInfoClose = $('viewerInfoClose');
     const viewerTop = $('viewerTop');
     const viewerCounter = $('viewerCounter');
+    const appClose = $('appClose');
+    const themeModeSelect = $('themeMode');
     const toast = $('toast');
     let masonryColumns = [];
     let masonryResizeObserver = null;
     let preferenceSaveTimer = 0;
     let preferenceWriteQueue = Promise.resolve();
+    let themeWriteQueue = Promise.resolve();
+    let themePreferenceChanged = false;
     let sourceHighlightTimer = 0;
     let sourceHighlightCleanup = null;
+
+    function applyTheme() {
+        const resolved = state.themePreference === 'system'
+            ? (systemThemeQuery?.matches ? 'dark' : 'light')
+            : state.themePreference;
+        host.setAttribute('data-theme', resolved);
+        host.setAttribute('data-theme-mode', state.themePreference);
+        host.style.colorScheme = resolved;
+    }
+
+    function saveSiteThemePreference() {
+        if (!themeSiteOrigin || typeof adapter.saveSiteTheme !== 'function') return;
+        const preference = normalizeThemePreference(state.themePreference);
+        themeWriteQueue = themeWriteQueue
+            .catch(() => {})
+            .then(() => adapter.saveSiteTheme(themeSiteOrigin, preference))
+            .catch(() => {});
+    }
+
+    function setThemePreference(value) {
+        state.themePreference = normalizeThemePreference(value);
+        themePreferenceChanged = true;
+        themeModeSelect.value = state.themePreference;
+        applyTheme();
+        saveSiteThemePreference();
+    }
+
+    if (systemThemeQuery) {
+        const handleSystemThemeChange = () => {
+            if (state.themePreference === 'system') applyTheme();
+        };
+        if (typeof systemThemeQuery.addEventListener === 'function') {
+            systemThemeQuery.addEventListener('change', handleSystemThemeChange);
+        } else if (typeof systemThemeQuery.addListener === 'function') {
+            systemThemeQuery.addListener(handleSystemThemeChange);
+        }
+    }
 
     function scheduleWebpProbe(record) {
         if (!record || record.type !== 'image' || !record.webpCandidateURL || record.webpProbeStatus !== 'pending') return;
@@ -340,9 +401,14 @@ async function initViaGallery(adapter) {
 
     function updateCollectionStats(filtered = filteredRecords()) {
         const collection = collectionRecords();
-        $('statDiscovered').textContent = String(collection.length);
-        $('statImages').textContent = String(collection.filter((record) => record.type === 'image').length);
-        $('statVideos').textContent = String(collection.filter((record) => record.type === 'video').length);
+        const composition = collectionComposition(collection);
+        $('statDiscovered').textContent = String(composition.total);
+        $('statImages').textContent = String(composition.images);
+        $('statVideos').textContent = String(composition.videos);
+        $('statPortrait').textContent = String(composition.portrait);
+        $('statLandscape').textContent = String(composition.landscape);
+        $('statSquare').textContent = String(composition.square);
+        $('statUnknownOrientation').textContent = String(composition.unknown);
         $('filterCount').textContent = `${filtered.length} of ${collection.length} media items shown`;
         updateDimensionAvailabilityNote(collection);
     }
@@ -524,8 +590,6 @@ async function initViaGallery(adapter) {
             valueNode.href = link;
             valueNode.target = '_blank';
             valueNode.rel = 'noopener noreferrer';
-            valueNode.style.color = '#3c5f86';
-            valueNode.style.textDecoration = 'none';
         }
         row.append(labelNode, valueNode);
         card.appendChild(row);
@@ -575,6 +639,7 @@ async function initViaGallery(adapter) {
         $('excludeDuplicates').checked = state.excludeDuplicates;
         $('playGifsInGrid').checked = state.playGifsInGrid;
         $('masonryDensity').value = state.masonryDensity;
+        themeModeSelect.value = state.themePreference;
         shadow.querySelectorAll('[data-orientation]').forEach((button) => {
             button.setAttribute('aria-pressed', String(button.dataset.orientation === state.orientation));
         });
@@ -1697,6 +1762,8 @@ async function initViaGallery(adapter) {
     }
 
     launcher.addEventListener('click', () => openGallery());
+    appClose.addEventListener('click', () => closeGallery());
+    themeModeSelect.addEventListener('change', (event) => setThemePreference(event.target.value));
     gridTab.addEventListener('click', () => setActiveTab('grid'));
     detailsTab.addEventListener('click', () => setActiveTab('details'));
     viewerBack.addEventListener('click', closeViewer);
@@ -1902,6 +1969,7 @@ async function initViaGallery(adapter) {
         window.clearTimeout(preferenceSaveTimer);
         clearSourceHighlight();
         savePreferences();
+        if (themePreferenceChanged) saveSiteThemePreference();
         state.pageSuspended = true;
         webpProber.cancelPending();
         if (state.isOpen) setOverflowLocked(false);
