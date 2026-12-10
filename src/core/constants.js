@@ -2,6 +2,7 @@ const HISTORY_ID = `via-gallery-${Date.now()}-${Math.random().toString(36).slice
 const MIN_TINY_EDGE = 96;
 const MAX_SCAN_URL_LENGTH = 8192;
 const MAX_GIF_PREVIEW_CACHE = 32;
+const MIN_MASONRY_TILE_WIDTH = 64;
 const MAX_CONCURRENT_WEBP_PROBES = 4;
 const WEBP_PROBE_TIMEOUT_MS = 5000;
 const WEBP_HEADER_MIN_BYTES = 21;

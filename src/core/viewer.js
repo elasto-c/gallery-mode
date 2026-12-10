@@ -1,3 +1,15 @@
+function calculateNativeSizeScale(naturalWidth, naturalHeight, displayedWidth, displayedHeight) {
+    const dimensions = intrinsicDimensionPair(naturalWidth, naturalHeight);
+    const width = Number(displayedWidth);
+    const height = Number(displayedHeight);
+    if (!hasValidDimensions(dimensions) || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+        return null;
+    }
+    const scale = Math.max(dimensions.width / width, dimensions.height / height);
+    if (!Number.isFinite(scale) || scale < 1) return null;
+    return Number(scale.toFixed(3));
+}
+
 function safeFilename(url, index, mediaType = 'image', isGif = false) {
     let name = '';
     try {

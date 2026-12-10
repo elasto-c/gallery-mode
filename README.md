@@ -18,7 +18,7 @@ Install `dist/via-gallery.user.js` directly in your browser's userscript manager
    - Open your userscript manager dashboard and import `dist/via-gallery.user.js` (or paste its contents into a new script and save).
 3. Visit any webpage containing eligible media. The floating launcher appears as soon as the script discovers its first media item; the rest of the page does not need to finish loading.
 
-The userscript manager also receives an **Open Via Gallery** menu command when `GM_registerMenuCommand` is available.
+The userscript manager also receives an **Open Via Gallery** menu command when `GM_registerMenuCommand` is available. Persistent preferences use `GM_getValue` and `GM_setValue` when supported by the manager; the corresponding grants are included in the generated userscript. If the manager does not expose value storage, Gallery still runs with its documented defaults but cannot remember preferences.
 
 ### Chromium extension (unpacked)
 
@@ -47,7 +47,7 @@ Available npm scripts:
 - `npm run build:userscript` — builds only `dist/via-gallery.user.js`.
 - `npm run build:chromium` — builds only `dist/chromium/`.
 - `npm run validate` — validates the generated userscript, extension manifest, icons, and bundle boundaries.
-- `npm test` — runs dependency-free regression checks for native GIF playback policy, modulo masonry assignment, filtering, document ordering and WebP/download integration.
+- `npm test` — runs dependency-free regression checks for intrinsic dimensions, orientation and size filtering, duplicate handling, modulo masonry/density, preference validation, and feature integration contracts.
 
 ## Repository layout
 
@@ -102,6 +102,7 @@ via-gallery/
 The Chromium Manifest V3 extension requests only the permissions required to match Via Gallery's existing capabilities:
 
 - **`downloads`:** Initiates direct media downloads through Chrome's Downloads API while preserving original file extensions (`.webp`, `.gif`, `.mp4`, `.jpg`, `.png`, etc.), falling back to page-level links for `blob:` and `data:` sources.
+- **`storage`:** Stores the user's small, allow-listed preference set locally in the extension profile. Via Gallery does not store discovered media, page contents, or source URLs.
 - **`*://*/*` host access:** Allows the content script to discover media on arbitrary HTTP(S) webpages and lets the background service worker inspect cross-origin `.webp` headers. GIF playback uses the original media URL and does not require a separate fetch permission or metadata inspection path.
 
 ## Features
@@ -116,16 +117,23 @@ The Chromium Manifest V3 extension requests only the permissions required to mat
 ### Gallery & Details
 
 - **Two-tab layout:** Equal-width Gallery and Details tabs in an isolated Shadow DOM overlay.
-- **Responsive masonry grid:** JavaScript distributes filtered media into independent column stacks using the item index modulo the active column count. This preserves row-major discovery assignment across columns while each column independently stacks variable-height, naturally proportioned media. The column count is recalculated at the mobile/desktop breakpoint.
+- **Responsive masonry grid:** JavaScript distributes filtered media into independent column stacks using the item index modulo the active column count. This preserves row-major discovery assignment across columns while each column independently stacks variable-height, naturally proportioned media. The default remains three columns on mobile and four on desktop; **Details → Grid → Masonry density** offers Larger tiles, Default, and Denser grid presets within safe minimum tile widths.
 - **Independent animated-media playback:** Open **Details → Playback → Play GIFs in grid** to enable grid animation. It remains off by default, with static canvas previews or the existing placeholder fallback otherwise. Lightroom displays the original animated source independently of this setting. The browser's own animation preference determines whether GIF and animated WebP media loop or play once.
-- **Collection filters & metadata:** Filter by media type (All, Images, Videos), orientation (All, Landscape, Portrait, Square), minimum width/height, tiny media (`< 96 × 96 px`), and duplicate URLs, alongside page Open Graph / HTML metadata.
+- **Collection filters & metadata:** Filter by media type (All, Images, Videos), orientation (All, Landscape, Portrait, Square), minimum width/height, tiny media (`< 96 × 96 px`), and duplicate URLs, alongside page Open Graph / HTML metadata. Orientation and active minimum-dimension filters require a complete, valid intrinsic width/height pair; items whose dimensions are unavailable remain in All but do not qualify for those specific filters. The optional dimension-availability note explains when this affects results. Hide tiny media retains its separate rule: an item is hidden only when both known dimensions are below 96 px.
+
+### Remembered preferences
+
+Via Gallery remembers a small set of preferences across webpages and future sessions in the current installation profile: grid GIF playback, filter selections, and masonry density. The userscript uses the userscript manager's value storage; the Chromium extension uses `chrome.storage.local`. Only validated preference values are stored. Discovered media, page content, media URLs, and browsing history are not persisted. Resetting filters restores filter defaults without resetting unrelated preferences such as grid playback or masonry density.
 
 ### Lightroom viewer
 
 #### Touch & pointer controls
 
-- **Top HUD pills:** Return to the grid (top-left), mixed-media counter such as `07 / 42` (top-center), and download original media (top-right).
+- **Top HUD controls:** Return to the grid, navigate the mixed-media collection, download the original media, locate the current media's source element on the webpage, open its contextual information panel, and switch image presentation between Fit and native `1:1` size. The controls remain compact and contextual.
 - **Desktop side navigation:** Previous and Next frosted-glass pills sit on the left and right edges on pointer/desktop viewports and automatically disable at collection boundaries.
+- **Viewer information:** The Info control shows available media type/format, intrinsic dimensions, video duration, alt/title text, source host, and a safely extracted filename. Unavailable values are omitted; full source URLs and query parameters are not exposed.
+- **Find on page:** Closes the gallery, restores page scrolling, scrolls to the original connected source element, and briefly highlights it. The action is unavailable when the source element is no longer connected.
+- **Native-size view:** The `1:1` control maps intrinsic image CSS pixels to CSS pixels, integrated with the existing zoom and pan system. It is not a promise of physical display-pixel accuracy and is not offered for video.
 - **Zoom & pan:**
   - **Touch:** Pinch to zoom (`1×`–`4×`), double-tap to toggle `2.5×` zoom, one-finger drag to pan when zoomed, horizontal swipe for previous/next media, vertical swipe to return to the grid, and tap the image to toggle HUD controls.
   - **Mouse & trackpad:** Scroll wheel to zoom smoothly toward the cursor, double-click to toggle `2.5×` zoom, click-and-drag to pan when zoomed, and single-click the image to toggle HUD controls.
@@ -148,6 +156,7 @@ The masonry layout uses independent column containers. As a result, keyboard Tab
 
 ## Version history
 
+- **1.3.3** — Hardens intrinsic-dimension filtering with symmetric orientation boundaries and strict unknown-dimension handling for orientation/minimum-size filters; adds a dimension-availability explanation, adjustable responsive masonry density, source-element locating, contextual viewer information, native-size image viewing, and locally persisted user preferences for both userscript and Chromium distributions.
 - **1.3.2** — Retains JavaScript-assigned variable-height masonry and restores native GIF/animated-WebP source rendering. Removes GIF loop normalization so browser animation preferences govern playback; keeps grid animation opt-in and independent from Lightroom, and expands regression coverage for masonry ordering, filtering and native-source behaviour.
 - **1.3.1** — Introduces JavaScript-assigned masonry columns with modulo-based distribution, natural variable-height stacks and responsive column reassignment; adds GIF loop normalization (subsequently removed in 1.3.2).
 - **1.3.0** — Dual-distribution release adding a Chromium Manifest V3 browser extension alongside the existing userscript, sharing the gallery core through separate platform adapters and entry points, with a toolbar toggle, service-worker WebP inspection, and `chrome.downloads` integration.

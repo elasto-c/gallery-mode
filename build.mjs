@@ -47,7 +47,9 @@ const userscriptHeader = `// ==UserScript==
 // @match        *://*/*
 // @run-at       document-end
 // @grant        GM_download
+// @grant        GM_getValue
 // @grant        GM_registerMenuCommand
+// @grant        GM_setValue
 // @grant        GM_xmlhttpRequest
 // @connect      *
 // ==/UserScript==`;
@@ -128,7 +130,7 @@ function validateBuild() {
         if (!userscript.includes(`@version      ${version}`)) {
             errors.push(`dist/via-gallery.user.js missing @version ${version}`);
         }
-        for (const grant of ['GM_download', 'GM_registerMenuCommand', 'GM_xmlhttpRequest']) {
+        for (const grant of ['GM_download', 'GM_getValue', 'GM_registerMenuCommand', 'GM_setValue', 'GM_xmlhttpRequest']) {
             if (!userscript.includes(`// @grant        ${grant}`)) {
                 errors.push(`dist/via-gallery.user.js missing @grant ${grant}`);
             }
@@ -142,6 +144,9 @@ function validateBuild() {
             const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
             if (manifest.manifest_version !== 3) errors.push('manifest_version must be 3');
             if (manifest.version !== version) errors.push(`manifest.json version (${manifest.version}) !== ${version}`);
+            if (!Array.isArray(manifest.permissions) || !manifest.permissions.includes('storage')) {
+                errors.push('manifest.json is missing the storage permission required for persistent preferences');
+            }
             if (!manifest.background?.service_worker || !fs.existsSync(path.join(chromiumDir, manifest.background.service_worker))) {
                 errors.push('Manifest service_worker file missing');
             }
@@ -200,7 +205,9 @@ function validateBuild() {
     const chromiumContentCode = generatedCode.get('Chromium content') || '';
     const serviceWorkerCode = generatedCode.get('Chromium service worker') || '';
     if (!userscriptCode.includes('fetchHeaderBytes(')) errors.push('Userscript bundle is missing WebP header probing');
+    if (!userscriptCode.includes('GM_getValue') || !userscriptCode.includes('GM_setValue')) errors.push('Userscript bundle is missing preference storage integration');
     if (!chromiumContentCode.includes('via-gallery:webp-header')) errors.push('Chromium content bundle is missing WebP probe messaging');
+    if (!chromiumContentCode.includes('chrome.storage.local.get') || !chromiumContentCode.includes('chrome.storage.local.set')) errors.push('Chromium content bundle is missing persistent preference storage');
     if (!serviceWorkerCode.includes('via-gallery:webp-header')) errors.push('Chromium service worker is missing WebP header inspection');
     if (!serviceWorkerCode.includes('chrome.downloads.download')) errors.push('Chromium service worker is missing Downloads API integration');
 

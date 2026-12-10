@@ -77,8 +77,43 @@ function fetchBytesViaExtension(url, minBytes = WEBP_HEADER_MIN_BYTES, externalC
     });
 }
 
+function loadChromiumPreferences() {
+    if (typeof chrome === 'undefined' || !chrome.storage?.local || typeof chrome.storage.local.get !== 'function') {
+        return Promise.resolve(null);
+    }
+    return new Promise((resolve) => {
+        try {
+            chrome.storage.local.get(PREFERENCE_STORAGE_KEY, (result) => {
+                const lastError = chrome.runtime?.lastError;
+                resolve(lastError ? null : (result?.[PREFERENCE_STORAGE_KEY] ?? null));
+            });
+        } catch (_) {
+            resolve(null);
+        }
+    });
+}
+
+function saveChromiumPreferences(preferences) {
+    if (typeof chrome === 'undefined' || !chrome.storage?.local || typeof chrome.storage.local.set !== 'function') {
+        return Promise.resolve(false);
+    }
+    return new Promise((resolve, reject) => {
+        try {
+            chrome.storage.local.set({ [PREFERENCE_STORAGE_KEY]: preferences }, () => {
+                const lastError = chrome.runtime?.lastError;
+                if (lastError) reject(new Error(lastError.message || 'Preference storage failed'));
+                else resolve(true);
+            });
+        } catch (error) {
+            reject(error);
+        }
+    });
+}
+
 function createChromiumAdapter() {
     return {
+        loadPreferences: loadChromiumPreferences,
+        savePreferences: saveChromiumPreferences,
         target: 'chromium',
         showFloatingLauncher: true,
         registerEntryPoint(onToggle) {

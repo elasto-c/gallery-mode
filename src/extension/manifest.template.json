@@ -20,7 +20,8 @@
     "128": "icons/icon-128.png"
   },
   "permissions": [
-    "downloads"
+    "downloads",
+    "storage"
   ],
   "host_permissions": [
     "*://*/*"

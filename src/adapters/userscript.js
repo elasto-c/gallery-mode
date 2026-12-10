@@ -121,8 +121,28 @@ function fetchBytesViaGM(url, minBytes = WEBP_HEADER_MIN_BYTES, externalControll
     });
 }
 
+function loadUserscriptPreferences() {
+    try {
+        if (typeof GM_getValue === 'function') return Promise.resolve(GM_getValue(PREFERENCE_STORAGE_KEY, null));
+        if (typeof GM !== 'undefined' && typeof GM.getValue === 'function') return Promise.resolve(GM.getValue(PREFERENCE_STORAGE_KEY, null));
+    } catch (_) { /* Storage can be unavailable in some userscript managers. */ }
+    return Promise.resolve(null);
+}
+
+function saveUserscriptPreferences(preferences) {
+    try {
+        if (typeof GM_setValue === 'function') return Promise.resolve(GM_setValue(PREFERENCE_STORAGE_KEY, preferences));
+        if (typeof GM !== 'undefined' && typeof GM.setValue === 'function') return Promise.resolve(GM.setValue(PREFERENCE_STORAGE_KEY, preferences));
+    } catch (error) {
+        return Promise.reject(error);
+    }
+    return Promise.resolve(false);
+}
+
 function createUserscriptAdapter() {
     return {
+        loadPreferences: loadUserscriptPreferences,
+        savePreferences: saveUserscriptPreferences,
         target: 'userscript',
         showFloatingLauncher: true,
         registerEntryPoint(onToggle) {

@@ -35,8 +35,9 @@ function readVideoSource(video) {
     });
     const sourceURL = candidates.find((url) => !STREAMING_EXTENSION.test(url)) || '';
     const poster = toAbsoluteURL(video.poster || video.getAttribute('poster') || '');
-    const width = video.videoWidth || Number(video.getAttribute('width')) || 0;
-    const height = video.videoHeight || Number(video.getAttribute('height')) || 0;
+    const dimensions = intrinsicDimensionPair(video.videoWidth, video.videoHeight);
+    const width = dimensions.width;
+    const height = dimensions.height;
     const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
     return { sourceURL, poster, width, height, duration };
 }
@@ -135,15 +136,35 @@ function isGifDisplaySource(record) {
     return Boolean(record && (record.gridGifSource || isGifURL(record.src)));
 }
 
+function intrinsicDimensionPair(width, height) {
+    const validWidth = typeof width === 'number' ? width : Number.NaN;
+    const validHeight = typeof height === 'number' ? height : Number.NaN;
+    if (!Number.isFinite(validWidth) || !Number.isFinite(validHeight) || validWidth <= 0 || validHeight <= 0) {
+        return { width: 0, height: 0 };
+    }
+    return { width: validWidth, height: validHeight };
+}
+
+function hasValidDimensions(record) {
+    return Boolean(record && intrinsicDimensionPair(record.width, record.height).width > 0);
+}
+
 function imageDimensions(img) {
-    return {
-        width: img.naturalWidth || Number(img.getAttribute('width')) || 0,
-        height: img.naturalHeight || Number(img.getAttribute('height')) || 0
-    };
+    // A source may have changed while the element still exposes the previous
+    // resource's natural dimensions. Wait for the new image load before using
+    // its intrinsic pair for filtering.
+    if (img?.complete === false) return { width: 0, height: 0 };
+    return intrinsicDimensionPair(img?.naturalWidth, img?.naturalHeight);
+}
+
+function videoDimensions(video) {
+    return intrinsicDimensionPair(video?.videoWidth, video?.videoHeight);
 }
 
 function isTinyRecord(record) {
-    return Boolean(record.width && record.height && record.width < MIN_TINY_EDGE && record.height < MIN_TINY_EDGE);
+    return hasValidDimensions(record)
+        && record.width < MIN_TINY_EDGE
+        && record.height < MIN_TINY_EDGE;
 }
 
 function viewportContains(element) {

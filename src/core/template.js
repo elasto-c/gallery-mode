@@ -111,6 +111,7 @@ const GALLERY_SHADOW_TEMPLATE = `
     }
     .gallery-panel { padding: 5px 4px max(18px, env(safe-area-inset-bottom)); }
     .gallery-grid {
+      --gallery-base-column-count: 3;
       --gallery-column-count: 3;
       display: grid;
       grid-template-columns: repeat(var(--gallery-column-count), minmax(0, 1fr));
@@ -267,6 +268,10 @@ const GALLERY_SHADOW_TEMPLATE = `
     .filter-label { display: block; margin: 0 0 9px; color: #77797b; font-size: 11px; font-weight: 650; }
     .chips { display: grid; grid-template-columns: repeat(4,1fr); gap: 6px; }
     .media-type-chips { grid-template-columns: repeat(3,1fr); }
+    .density-control { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 12px; }
+    .density-control label { color: #55585a; font-size: 12px; }
+    .density-control select { min-width: 132px; min-height: 36px; padding: 6px 28px 6px 9px; border: 1px solid #e7e7e3; border-radius: 9px; background: #fafaf9; color: #333638; font-size: 12px; }
+    .dimension-availability { margin: 13px 0 0; padding: 9px 10px; border-radius: 8px; background: #f3f4f2; color: #686c6e; font-size: 11px; line-height: 1.45; }
     .chip {
       min-height: 36px;
       padding: 7px 4px;
@@ -342,7 +347,7 @@ const GALLERY_SHADOW_TEMPLATE = `
       left: 0;
       right: 0;
       display: grid;
-      grid-template-columns: 1fr auto 1fr;
+      grid-template-columns: auto 1fr auto;
       align-items: start;
       padding: calc(env(safe-area-inset-top) + 13px) 15px 42px;
       background: linear-gradient(to bottom, rgba(0,0,0,.68) 0%, rgba(0,0,0,.28) 54%, rgba(0,0,0,0) 100%);
@@ -393,7 +398,25 @@ const GALLERY_SHADOW_TEMPLATE = `
       -webkit-backdrop-filter: blur(18px) saturate(145%);
       backdrop-filter: blur(18px) saturate(145%);
     }
+    .viewer-tools { display: flex; align-items: center; justify-self: end; gap: 7px; pointer-events: auto; }
+    .viewer-tools .glass-pill { width: 40px; height: 40px; }
+    .viewer-native-size { width: 43px !important; font-size: 11px; font-weight: 700; letter-spacing: -.03em; }
     .viewer-download { justify-self: end; }
+    .viewer-info-panel {
+      position: absolute; z-index: 4; top: calc(env(safe-area-inset-top) + 68px); right: max(14px, env(safe-area-inset-right));
+      width: min(320px, calc(100vw - 28px)); max-height: min(58vh, 460px); overflow: auto;
+      padding: 14px; border: 1px solid rgba(255,255,255,.16); border-radius: 14px;
+      background: rgba(27,29,31,.94); color: #fff; box-shadow: 0 8px 32px rgba(0,0,0,.35);
+      -webkit-backdrop-filter: blur(20px) saturate(135%); backdrop-filter: blur(20px) saturate(135%);
+      user-select: text; -webkit-user-select: text;
+    }
+    .viewer-info-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+    .viewer-info-head strong { font-size: 12px; font-weight: 650; }
+    .viewer-info-close { width: 30px; height: 30px; border: 0; border-radius: 50%; background: rgba(255,255,255,.1); color: #fff; font-size: 19px; line-height: 1; cursor: pointer; }
+    .viewer-info-row { display: grid; grid-template-columns: 84px minmax(0,1fr); gap: 10px; padding: 8px 0; border-top: 1px solid rgba(255,255,255,.09); }
+    .viewer-info-label { color: rgba(255,255,255,.58); font-size: 10px; }
+    .viewer-info-value { min-width: 0; overflow-wrap: anywhere; color: rgba(255,255,255,.94); font-size: 11px; line-height: 1.4; }
+    .viewer-info-empty { color: rgba(255,255,255,.65); font-size: 11px; line-height: 1.45; }
     .viewer-nav {
       position: absolute;
       z-index: 3;
@@ -436,9 +459,16 @@ const GALLERY_SHADOW_TEMPLATE = `
       box-shadow: 0 5px 24px rgba(0,0,0,.22);
       pointer-events: none;
     }
+    @media (max-width: 380px) {
+      .viewer-top { grid-template-columns: auto minmax(0,1fr) auto; column-gap: 6px; padding-left: 10px; padding-right: 10px; }
+      .viewer-counter { min-width: 56px; padding-left: 8px; padding-right: 8px; font-size: 10px; }
+      .viewer-tools { gap: 3px; }
+      .viewer-tools .glass-pill { width: 34px; height: 34px; }
+      .viewer-tools .viewer-native-size { width: 36px !important; }
+    }
     @media (min-width: 680px) {
       .gallery-panel { padding-left: 10px; padding-right: 10px; }
-      .gallery-grid { --gallery-column-count: 4; column-gap: 7px; }
+      .gallery-grid { --gallery-base-column-count: 4; --gallery-column-count: 4; column-gap: 7px; }
       .gallery-column { gap: 7px; }
       .details-panel { padding-left: max(24px, calc((100vw - 700px)/2)); padding-right: max(24px, calc((100vw - 700px)/2)); }
       .viewer-top { padding-left: 22px; padding-right: 22px; }
@@ -493,6 +523,17 @@ const GALLERY_SHADOW_TEMPLATE = `
         </div>
       </div>
       <div class="section">
+        <h2 class="section-title">Grid</h2>
+        <div class="filter-card density-control">
+          <label for="masonryDensity">Masonry density</label>
+          <select id="masonryDensity" aria-label="Masonry density">
+            <option value="large">Larger tiles</option>
+            <option value="default">Default</option>
+            <option value="dense">Denser grid</option>
+          </select>
+        </div>
+      </div>
+      <div class="section">
         <h2 class="section-title">Filters</h2>
         <div class="filter-card">
           <span class="filter-label">Media type</span>
@@ -516,6 +557,7 @@ const GALLERY_SHADOW_TEMPLATE = `
             <label class="range-heading" for="minHeight"><span>Minimum height</span><output id="minHeightOutput">Any</output></label>
             <input id="minHeight" type="range" min="0" max="3000" step="100" value="0">
           </div>
+          <p class="dimension-availability" id="dimensionAvailabilityNote" role="status" hidden></p>
           <label class="check-row"><input id="hideSmall" type="checkbox" checked><span>Hide tiny media (under 96 × 96 px)</span></label>
           <label class="check-row"><input id="excludeDuplicates" type="checkbox" checked><span>Exclude duplicate media URLs</span></label>
           <div class="filter-foot">
@@ -538,10 +580,23 @@ const GALLERY_SHADOW_TEMPLATE = `
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
       </button>
       <div class="viewer-counter" id="viewerCounter" aria-hidden="true">01 / 01</div>
-      <button class="glass-pill viewer-download" id="viewerDownload" type="button" aria-label="Download image" aria-keyshortcuts="d" title="Download image (D)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
-      </button>
+      <div class="viewer-tools" id="viewerTools">
+        <button class="glass-pill" id="viewerLocate" type="button" aria-label="Find on page" title="Find on page" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.6"/><path d="m16 16 4.2 4.2M10.8 7.8v6M7.8 10.8h6"/></svg>
+        </button>
+        <button class="glass-pill" id="viewerInfoToggle" type="button" aria-label="Show media information" aria-controls="viewerInfoPanel" aria-expanded="false" title="Media information">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5h.01"/></svg>
+        </button>
+        <button class="glass-pill viewer-native-size" id="viewerNativeSize" type="button" aria-label="View at native size" aria-pressed="false" title="View at native size (1:1)" hidden>1:1</button>
+        <button class="glass-pill viewer-download" id="viewerDownload" type="button" aria-label="Download image" aria-keyshortcuts="d" title="Download image (D)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+        </button>
+      </div>
     </div>
+    <aside class="viewer-info-panel" id="viewerInfoPanel" role="region" aria-label="Media information" hidden>
+      <div class="viewer-info-head"><strong>Media information</strong><button class="viewer-info-close" id="viewerInfoClose" type="button" aria-label="Close media information">×</button></div>
+      <div id="viewerInfoContent"></div>
+    </aside>
     <button class="glass-pill viewer-nav viewer-prev" id="viewerPrev" type="button" aria-label="Previous media" aria-keyshortcuts="ArrowLeft PageUp" title="Previous media (Left arrow)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
     </button>

@@ -1,3 +1,14 @@
+function getMasonryColumnCountForDensity(baseCount, density, availableWidth, gap = 4) {
+    const base = Math.max(1, Math.floor(Number(baseCount) || 3));
+    const adjustment = density === 'large' ? -1 : (density === 'dense' ? 1 : 0);
+    const width = Number(availableWidth);
+    const safeGap = Math.max(0, Number(gap) || 0);
+    const widthLimit = Number.isFinite(width) && width > 0
+        ? Math.max(1, Math.floor((width + safeGap) / (MIN_MASONRY_TILE_WIDTH + safeGap)))
+        : base + adjustment;
+    return Math.max(1, Math.min(base + adjustment, widthLimit));
+}
+
 function distributeMasonryRecords(records, columnCount) {
     const count = Math.max(1, Math.floor(Number(columnCount) || 1));
     const columns = Array.from({ length: count }, () => []);
@@ -92,11 +103,14 @@ function collectionRecords() {
     return state.excludeDuplicates ? uniqueMediaRecords() : state.records.slice();
 }
 
+const ORIENTATION_RATIO_TOLERANCE = 1.12;
+
 function orientationOf(record) {
-    if (!record.width || !record.height) return 'unknown';
-    const ratio = record.width / record.height;
-    if (ratio > 1.12) return 'landscape';
-    if (ratio < 0.89) return 'portrait';
+    if (!hasValidDimensions(record)) return 'unknown';
+    const ratio = Number(record.width) / Number(record.height);
+    if (!Number.isFinite(ratio) || ratio <= 0) return 'unknown';
+    if (ratio > ORIENTATION_RATIO_TOLERANCE) return 'landscape';
+    if (ratio < 1 / ORIENTATION_RATIO_TOLERANCE) return 'portrait';
     return 'square';
 }
 
@@ -105,9 +119,9 @@ function filteredRecords() {
         if (state.mediaType !== 'all' && record.type !== state.mediaType) return false;
         if (state.hideSmall && isTinyRecord(record)) return false;
         const orientation = orientationOf(record);
-        if (state.orientation !== 'all' && orientation !== 'unknown' && orientation !== state.orientation) return false;
-        if (state.minWidth && record.width && record.width < state.minWidth) return false;
-        if (state.minHeight && record.height && record.height < state.minHeight) return false;
+        if (state.orientation !== 'all' && (orientation === 'unknown' || orientation !== state.orientation)) return false;
+        if (state.minWidth && (!hasValidDimensions(record) || record.width < state.minWidth)) return false;
+        if (state.minHeight && (!hasValidDimensions(record) || record.height < state.minHeight)) return false;
         return true;
     });
     return filtered.sort((a, b) => {
