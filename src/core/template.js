@@ -111,19 +111,27 @@ const GALLERY_SHADOW_TEMPLATE = `
     }
     .gallery-panel { padding: 5px 4px max(18px, env(safe-area-inset-bottom)); }
     .gallery-grid {
-      display: block;
-      columns: 3;
+      --gallery-column-count: 3;
+      display: grid;
+      grid-template-columns: repeat(var(--gallery-column-count), minmax(0, 1fr));
+      align-items: start;
       column-gap: 4px;
+    }
+    .gallery-column {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 4px;
+      min-width: 0;
     }
     .tile {
       position: relative;
-      display: inline-block;
+      display: block;
+      align-self: start;
       width: 100%;
-      margin: 0 0 4px;
+      margin: 0;
       padding: 0;
       overflow: hidden;
-      vertical-align: top;
-      break-inside: avoid;
       border: 0;
       border-radius: 2px;
       background: #e8e8e5;
@@ -192,19 +200,6 @@ const GALLERY_SHADOW_TEMPLATE = `
       font-size: 10px;
       line-height: 1.3;
       text-align: center;
-    }
-    @supports (display: grid-lanes) {
-      .gallery-grid {
-        display: grid-lanes;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 4px;
-        columns: initial;
-      }
-      .tile {
-        display: block;
-        width: auto;
-        margin: 0;
-      }
     }
     .empty {
       min-height: 50vh;
@@ -443,11 +438,8 @@ const GALLERY_SHADOW_TEMPLATE = `
     }
     @media (min-width: 680px) {
       .gallery-panel { padding-left: 10px; padding-right: 10px; }
-      .gallery-grid { columns: 4; column-gap: 7px; }
-      .tile { margin-bottom: 7px; }
-      @supports (display: grid-lanes) {
-        .gallery-grid { grid-template-columns: repeat(4, minmax(0,1fr)); gap: 7px; columns: initial; }
-      }
+      .gallery-grid { --gallery-column-count: 4; column-gap: 7px; }
+      .gallery-column { gap: 7px; }
       .details-panel { padding-left: max(24px, calc((100vw - 700px)/2)); padding-right: max(24px, calc((100vw - 700px)/2)); }
       .viewer-top { padding-left: 22px; padding-right: 22px; }
       .viewer-image { max-width: min(100%, 1400px); }

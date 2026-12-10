@@ -1,3 +1,12 @@
+function distributeMasonryRecords(records, columnCount) {
+    const count = Math.max(1, Math.floor(Number(columnCount) || 1));
+    const columns = Array.from({ length: count }, () => []);
+    records.forEach((record, itemIndex) => {
+        columns[itemIndex % count].push({ record, itemIndex });
+    });
+    return columns;
+}
+
 function touchGifPreviewCache(record, canvas) {
     state.gifPreviewCache.delete(record);
     state.gifPreviewCache.set(record, canvas);

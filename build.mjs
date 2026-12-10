@@ -11,6 +11,7 @@ const version = pkg.version || '1.3.0';
 const coreFiles = [
     'src/core/constants.js',
     'src/core/state.js',
+    'src/core/gif-loop.js',
     'src/core/webp-prober.js',
     'src/core/discovery.js',
     'src/core/grid.js',
@@ -167,7 +168,7 @@ function validateBuild() {
             errors.push(`Missing ${label}`);
         } else {
             const code = fs.readFileSync(filePath, 'utf8');
-            if (/==UserScript==|\bGM_[a-zA-Z0-9_]+/.test(code)) {
+            if (/==UserScript==|\bGM_[a-zA-Z0-9_]+\b/.test(code)) {
                 errors.push(`${label} must not contain userscript metadata or GM_* APIs`);
             }
         }

@@ -8,6 +8,7 @@ const state = {
     tileRecordMap: new WeakMap(),
     tileObserver: null,
     gifPreviewCache: new Map(),
+    masonryColumnCount: 0,
     activeTab: 'grid',
     viewerIndex: 0,
     filteredRecords: [],

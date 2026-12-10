@@ -2,6 +2,7 @@ function initViaGallery(adapter) {
     if (document.getElementById('via-gallery-host')) return;
 
     const webpProber = createWebpAnimationProber(adapter);
+    const gifLoopNormalizer = createGifLoopNormalizer(adapter);
 
     const host = document.createElement('div');
     host.id = 'via-gallery-host';
@@ -26,12 +27,14 @@ function initViaGallery(adapter) {
     const viewerBack = $('viewerBack');
     const viewerPrev = $('viewerPrev');
     const viewerNext = $('viewerNext');
-    const viewerImage = $('viewerImage');
+    let viewerImage = $('viewerImage');
     const viewerVideo = $('viewerVideo');
     const viewerDownload = $('viewerDownload');
     const viewerTop = $('viewerTop');
     const viewerCounter = $('viewerCounter');
     const toast = $('toast');
+    let masonryColumns = [];
+    let masonryResizeObserver = null;
 
     function scheduleWebpProbe(record) {
         if (!record || record.type !== 'image' || !record.webpCandidateURL || record.webpProbeStatus !== 'pending') return;
@@ -422,9 +425,14 @@ function initViaGallery(adapter) {
         stopViewerVideo();
         state.viewerLoadToken += 1;
         stopViewerImage();
-        for (const tile of state.tiles.values()) state.tileObserver?.unobserve(tile);
+        for (const [record, tile] of state.tiles) {
+            state.tileObserver?.unobserve(tile);
+            record.tileVisible = false;
+        }
         state.tiles.clear();
         galleryGrid.replaceChildren();
+        masonryColumns = [];
+        state.masonryColumnCount = 0;
         clearGifPreviewCache();
         setOverflowLocked(false);
         resetZoom();
@@ -523,6 +531,35 @@ function initViaGallery(adapter) {
         });
     }
 
+    function getMasonryColumnCount() {
+        const configured = Number.parseInt(getComputedStyle(galleryGrid).getPropertyValue('--gallery-column-count'), 10);
+        return Number.isFinite(configured) && configured > 0 ? configured : 3;
+    }
+
+    function createMasonryColumn(index) {
+        const column = document.createElement('div');
+        column.className = 'gallery-column';
+        column.setAttribute('role', 'group');
+        column.setAttribute('aria-label', `Gallery column ${index + 1}`);
+        return column;
+    }
+
+    function ensureMasonryColumns(count, records) {
+        if (masonryColumns.length === count && masonryColumns.every((column) => column.parentNode === galleryGrid)) {
+            return false;
+        }
+
+        const nextColumns = Array.from({ length: count }, (_, index) => createMasonryColumn(index));
+        records.forEach((record, itemIndex) => {
+            const tile = state.tiles.get(record);
+            if (tile) nextColumns[itemIndex % count].appendChild(tile);
+        });
+        galleryGrid.replaceChildren(...nextColumns);
+        masonryColumns = nextColumns;
+        state.masonryColumnCount = count;
+        return true;
+    }
+
     function ensureTileObserver() {
         if (state.tileObserver || typeof IntersectionObserver !== 'function') return;
         state.tileObserver = new IntersectionObserver((entries) => {
@@ -530,7 +567,10 @@ function initViaGallery(adapter) {
                 const record = state.tileRecordMap.get(entry.target);
                 if (!record) return;
                 record.tileVisible = entry.isIntersecting;
-                if (entry.isIntersecting && record.isGif && !gifsShouldAnimateInGrid() && isGifDisplaySource(record)) {
+                if (!entry.isIntersecting || !record.isGif || !isGifDisplaySource(record)) return;
+                if (gifsShouldAnimateInGrid()) {
+                    startGridGifPlayback(record, entry.target);
+                } else {
                     captureStaticGifPreview(record);
                     updateTile(entry.target, record, state.filteredRecords.indexOf(record));
                 }
@@ -551,6 +591,27 @@ function initViaGallery(adapter) {
         return tile;
     }
 
+    function startGridGifPlayback(record, tile, forceRestart = false) {
+        if (!gifsShouldAnimateInGrid() || !record?.isGif || !isGifDisplaySource(record)) return;
+        const image = tile?.querySelector('img');
+        if (!image || !tile.isConnected) return;
+        const signature = tile.dataset.renderSignature;
+        image.loading = 'eager';
+        gifLoopNormalizer.getSource(record, false).then((playbackURL) => {
+            if (!playbackURL || !tile.isConnected || state.tiles.get(record) !== tile) return;
+            if (!gifsShouldAnimateInGrid() || tile.dataset.renderSignature !== signature || tile.querySelector('img') !== image) return;
+            const currentURL = image.getAttribute('src') || '';
+            if (forceRestart && currentURL) image.removeAttribute('src');
+            if (forceRestart || image.dataset.gifPlaybackSource !== playbackURL || !image.getAttribute('src')) {
+                image.dataset.gifPlaybackSource = playbackURL;
+                image.src = playbackURL;
+            }
+        }).catch(() => {
+            if (!tile.isConnected || !gifsShouldAnimateInGrid() || tile.querySelector('img') !== image) return;
+            if (!image.getAttribute('src')) image.src = record.gifURL || record.src;
+        });
+    }
+
     function updateTile(tile, record, index) {
         if (record.type === 'image' && record.isGif && !gifsShouldAnimateInGrid() && isGifDisplaySource(record) && record.tileVisible) {
             captureStaticGifPreview(record);
@@ -558,7 +619,10 @@ function initViaGallery(adapter) {
         const signature = tileSignature(record);
         const labelType = record.type === 'video' ? 'video' : (record.isGif ? 'GIF' : 'image');
         tile.setAttribute('aria-label', `Open ${labelType} ${Math.max(0, index) + 1} of ${state.filteredRecords.length}${record.alt || record.title ? `: ${record.alt || record.title}` : ''}`);
-        if (tile.dataset.renderSignature === signature) return;
+        if (tile.dataset.renderSignature === signature) {
+            if (record.isGif && gifsShouldAnimateInGrid() && record.tileVisible) startGridGifPlayback(record, tile);
+            return;
+        }
 
         tile.className = `tile${record.type === 'video' ? ' is-video' : ''}${record.isGif ? ' is-gif' : ''}`;
         tile.replaceChildren();
@@ -566,7 +630,6 @@ function initViaGallery(adapter) {
         if (record.type === 'video') {
             if (record.poster) {
                 const poster = document.createElement('img');
-                poster.src = record.poster;
                 poster.alt = '';
                 poster.loading = 'lazy';
                 poster.decoding = 'async';
@@ -582,6 +645,7 @@ function initViaGallery(adapter) {
                     tile.prepend(createVideoPlaceholder(record));
                 }, { once: true });
                 tile.appendChild(poster);
+                poster.src = record.poster;
             } else {
                 tile.appendChild(createVideoPlaceholder(record));
             }
@@ -597,14 +661,12 @@ function initViaGallery(adapter) {
                 tile.appendChild(durationNode);
             }
         } else {
-            const useAnimatedGif = record.isGif && gifsShouldAnimateInGrid() && record.gifURL;
+            const useAnimatedGif = record.isGif && gifsShouldAnimateInGrid() && (record.gifURL || record.src);
             const needsStaticGifFrame = record.isGif && !gifsShouldAnimateInGrid() && isGifDisplaySource(record);
             if (needsStaticGifFrame) {
                 const canvas = record.staticPreviewCanvas || captureStaticGifPreview(record);
                 if (canvas) {
-                    if (record.width && record.height) {
-                        canvas.style.aspectRatio = `${record.width} / ${record.height}`;
-                    }
+                    if (record.width && record.height) canvas.style.aspectRatio = `${record.width} / ${record.height}`;
                     tile.appendChild(canvas);
                 } else {
                     const placeholder = document.createElement('span');
@@ -614,9 +676,8 @@ function initViaGallery(adapter) {
                 }
             } else {
                 const image = document.createElement('img');
-                image.src = useAnimatedGif ? record.gifURL : record.src;
                 image.alt = record.alt || '';
-                image.loading = 'lazy';
+                image.loading = useAnimatedGif ? 'eager' : 'lazy';
                 image.decoding = 'async';
                 image.draggable = false;
                 if (record.width && record.height) {
@@ -624,9 +685,20 @@ function initViaGallery(adapter) {
                     image.height = record.height;
                 }
                 image.addEventListener('error', () => {
-                    if (tile.isConnected && tile.dataset.renderSignature === signature) tile.classList.add('is-broken');
-                }, { once: true });
+                    if (!tile.isConnected || tile.dataset.renderSignature !== signature) return;
+                    const originalGifURL = record.isGif ? (record.gifURL || record.src) : '';
+                    if (originalGifURL && image.dataset.gifPlaybackSource && image.dataset.gifPlaybackSource !== originalGifURL) {
+                        // If a page policy blocks the normalized Blob URL, preserve the
+                        // original media as a display fallback rather than leaving a broken tile.
+                        image.dataset.gifPlaybackSource = originalGifURL;
+                        tile.classList.remove('is-broken');
+                        image.src = originalGifURL;
+                        return;
+                    }
+                    tile.classList.add('is-broken');
+                });
                 tile.appendChild(image);
+                if (!useAnimatedGif) image.src = record.src;
             }
             if (record.isGif) {
                 const gifBadge = document.createElement('span');
@@ -636,6 +708,7 @@ function initViaGallery(adapter) {
             }
         }
         tile.dataset.renderSignature = signature;
+        if (record.isGif && gifsShouldAnimateInGrid() && record.tileVisible) startGridGifPlayback(record, tile);
     }
 
     function renderGrid() {
@@ -653,16 +726,31 @@ function initViaGallery(adapter) {
             }
         }
 
-        records.forEach((record, index) => {
+        const columnCount = getMasonryColumnCount();
+        const columnsChanged = ensureMasonryColumns(columnCount, records);
+        const columnRecords = distributeMasonryRecords(records, columnCount).map((items) => items.map(({ record, itemIndex }) => {
             let tile = state.tiles.get(record);
             if (!tile) tile = createTile(record);
-            updateTile(tile, record, index);
-            const currentAtIndex = galleryGrid.children[index] || null;
-            if (currentAtIndex !== tile) galleryGrid.insertBefore(tile, currentAtIndex);
-            state.tileObserver?.observe(tile);
-        });
-        refreshFallbackGifPreviews();
+            return { record, tile, itemIndex };
+        }));
 
+        columnRecords.forEach((items, columnIndex) => {
+            const column = masonryColumns[columnIndex];
+            items.forEach(({ record, tile, itemIndex }, positionInColumn) => {
+                const wasConnected = tile.isConnected;
+                const previousParent = tile.parentNode;
+                const currentAtPosition = column.children[positionInColumn] || null;
+                const moved = previousParent !== column || currentAtPosition !== tile;
+                if (moved) column.insertBefore(tile, currentAtPosition);
+                updateTile(tile, record, itemIndex);
+                if ((columnsChanged || (wasConnected && moved)) && record.isGif && gifsShouldAnimateInGrid() && record.tileVisible) {
+                    startGridGifPlayback(record, tile, true);
+                }
+                state.tileObserver?.observe(tile);
+            });
+        });
+
+        refreshFallbackGifPreviews();
         galleryEmpty.hidden = records.length > 0;
         galleryGrid.hidden = records.length === 0;
         if (!records.length) {
@@ -675,6 +763,7 @@ function initViaGallery(adapter) {
             }
         }
         updateCollectionStats(records);
+        if (columnsChanged) state.masonryColumnCount = columnCount;
     }
 
     function refreshFallbackGifPreviews() {
@@ -684,7 +773,9 @@ function initViaGallery(adapter) {
             const rect = tile.getBoundingClientRect();
             const nearViewport = rect.bottom >= panelRect.top - 220 && rect.top <= panelRect.bottom + 220;
             record.tileVisible = nearViewport;
-            if (nearViewport && record.isGif && !gifsShouldAnimateInGrid() && isGifDisplaySource(record)) {
+            if (!nearViewport || !record.isGif || !isGifDisplaySource(record)) continue;
+            if (gifsShouldAnimateInGrid()) startGridGifPlayback(record, tile);
+            else {
                 captureStaticGifPreview(record);
                 updateTile(tile, record, state.filteredRecords.indexOf(record));
             }
@@ -706,7 +797,7 @@ function initViaGallery(adapter) {
                 const nextIndex = preservedIndex >= 0 ? preservedIndex : Math.min(state.viewerIndex, updated.length - 1);
                 const nextRecord = updated[nextIndex];
                 const expectedSource = nextRecord.type === 'video' ? nextRecord.src : (nextRecord.isGif && nextRecord.gifURL ? nextRecord.gifURL : nextRecord.src);
-                const displayedSource = nextRecord.type === 'video' ? viewerVideo.getAttribute('src') : viewerImage.getAttribute('src');
+                const displayedSource = nextRecord.type === 'video' ? viewerVideo.getAttribute('src') : (viewerImage.dataset.viaGallerySource || viewerImage.getAttribute('src'));
                 const selectionChanged = nextIndex !== state.viewerIndex || nextRecord !== previousRecord || displayedSource !== expectedSource;
                 state.viewerIndex = nextIndex;
                 viewerCounter.textContent = `${String(state.viewerIndex + 1).padStart(2, '0')} / ${String(updated.length).padStart(2, '0')}`;
@@ -735,6 +826,19 @@ function initViaGallery(adapter) {
         viewerImage.onerror = null;
         viewerImage.removeAttribute('src');
         viewerImage.classList.remove('is-loading');
+    }
+
+    function replaceViewerImageElement() {
+        const previous = viewerImage;
+        stopViewerImage();
+        const replacement = previous.cloneNode(false);
+        replacement.removeAttribute('src');
+        replacement.removeAttribute('data-via-gallery-loop-source');
+        replacement.classList.remove('is-loading');
+        replacement.style.transform = 'translate3d(0,0,0) scale(1)';
+        previous.replaceWith(replacement);
+        viewerImage = replacement;
+        return replacement;
     }
 
     function syncViewerZoomState() {
@@ -944,19 +1048,39 @@ function initViaGallery(adapter) {
             setViewerControls(true);
         } else {
             stopViewerVideo();
-            viewerImage.hidden = false;
-            viewerImage.classList.add('is-loading');
-            viewerImage.alt = record.alt || '';
-            viewerImage.onload = () => {
-                if (loadToken === state.viewerLoadToken && currentViewerRecord() === record) viewerImage.classList.remove('is-loading');
+            const image = replaceViewerImageElement();
+            image.dataset.viaGallerySource = viewerURL;
+            image.hidden = false;
+            image.classList.add('is-loading');
+            image.alt = record.alt || '';
+            image.onload = () => {
+                if (loadToken === state.viewerLoadToken && currentViewerRecord() === record) image.classList.remove('is-loading');
             };
-            viewerImage.onerror = () => {
-                if (loadToken === state.viewerLoadToken && currentViewerRecord() === record) {
-                    viewerImage.classList.remove('is-loading');
-                    showToast('This image could not be loaded at its discovered URL.');
+            image.onerror = () => {
+                if (loadToken !== state.viewerLoadToken || currentViewerRecord() !== record || image !== viewerImage) return;
+                if (record.isGif && image.dataset.viaGalleryLoopSource === 'normalized') {
+                    // Keep the original source usable if a page policy blocks Blob URLs.
+                    image.dataset.viaGalleryLoopSource = 'original';
+                    image.src = viewerURL;
+                    return;
                 }
+                image.classList.remove('is-loading');
+                showToast('This image could not be loaded at its discovered URL.');
             };
-            viewerImage.src = viewerURL;
+
+            if (record.isGif && isGifURL(viewerURL)) {
+                gifLoopNormalizer.getSource(record, true).then((playbackURL) => {
+                    if (loadToken !== state.viewerLoadToken || currentViewerRecord() !== record || !state.isViewerOpen || image !== viewerImage) return;
+                    image.dataset.viaGalleryLoopSource = playbackURL && playbackURL !== viewerURL ? 'normalized' : 'original';
+                    image.src = playbackURL || viewerURL;
+                }).catch(() => {
+                    if (loadToken === state.viewerLoadToken && currentViewerRecord() === record && image === viewerImage) {
+                        image.src = viewerURL;
+                    }
+                });
+            } else {
+                image.src = viewerURL;
+            }
         }
         viewerCounter.textContent = `${String(state.viewerIndex + 1).padStart(2, '0')} / ${String(records.length).padStart(2, '0')}`;
         updateViewerNavButtons();
@@ -1513,6 +1637,25 @@ function initViaGallery(adapter) {
         state.viewerLoadToken += 1;
         stopViewerImage();
     });
+
+    window.addEventListener('unload', () => {
+        gifLoopNormalizer.releaseAll();
+    });
+
+    if (typeof ResizeObserver === 'function') {
+        masonryResizeObserver = new ResizeObserver(() => {
+            const nextCount = getMasonryColumnCount();
+            if (nextCount !== state.masonryColumnCount && state.isOpen && state.activeTab === 'grid' && !state.isViewerOpen) {
+                renderGrid();
+            }
+        });
+        masonryResizeObserver.observe(galleryGrid);
+    } else {
+        window.addEventListener('resize', () => {
+            const nextCount = getMasonryColumnCount();
+            if (nextCount !== state.masonryColumnCount && state.isOpen && state.activeTab === 'grid' && !state.isViewerOpen) renderGrid();
+        }, { passive: true });
+    }
 
     window.addEventListener('pageshow', () => {
         if (!state.pageSuspended) return;

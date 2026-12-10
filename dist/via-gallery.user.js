@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Via Gallery
 // @namespace    https://viayoo.com/userscripts/via-gallery
-// @version      1.3.0
+// @version      1.3.1
 // @description  Turn the current webpage's images, GIFs, animated WebPs and videos into a clean, touch- and desktop-accessible media gallery.
 // @author       OpenAI
 // @match        *://*/*
@@ -49,6 +49,7 @@
         tileRecordMap: new WeakMap(),
         tileObserver: null,
         gifPreviewCache: new Map(),
+        masonryColumnCount: 0,
         activeTab: 'grid',
         viewerIndex: 0,
         filteredRecords: [],
@@ -78,6 +79,243 @@
         pageSuspended: false,
         fallbackGifRefreshScheduled: false
     };
+
+    // --- src/core/gif-loop.js ---
+    const GIF_LOOP_CACHE_LIMIT = 24;
+    const GIF_LOOP_CACHE_MAX_BYTES = 48 * 1024 * 1024;
+    const GIF_MAX_NORMALIZE_BYTES = 8 * 1024 * 1024;
+    const GIF_MAX_HEADER_BYTES = 64 * 1024;
+
+    function readGifLoopMetadata(input) {
+        const bytes = input instanceof Uint8Array ? input : new Uint8Array(input || 0);
+        if (bytes.length < 13) return { status: 'incomplete' };
+
+        const signature = String.fromCharCode(...bytes.subarray(0, 6));
+        if (signature !== 'GIF87a' && signature !== 'GIF89a') return { status: 'invalid' };
+
+        const packed = bytes[10];
+        let offset = 13;
+        if (packed & 0x80) {
+            const tableBytes = 3 * (2 ** ((packed & 0x07) + 1));
+            offset += tableBytes;
+        }
+        if (offset > bytes.length) return { status: 'incomplete' };
+
+        let loopCountOffset = -1;
+        let loopCount = null;
+        let guard = 0;
+
+        while (offset < bytes.length && guard++ < 100000) {
+            const marker = bytes[offset++];
+            if (marker === 0x3B) return { status: 'missing', firstImageOffset: -1 };
+
+            if (marker === 0x21) {
+                if (offset >= bytes.length) return { status: 'incomplete' };
+                const label = bytes[offset++];
+                let blockIndex = 0;
+                let applicationId = '';
+
+                while (offset < bytes.length) {
+                    const blockSize = bytes[offset++];
+                    if (blockSize === 0) break;
+                    if (offset + blockSize > bytes.length) return { status: 'incomplete' };
+
+                    const blockStart = offset;
+                    if (label === 0xFF && blockIndex === 0) {
+                        applicationId = String.fromCharCode(...bytes.subarray(blockStart, blockStart + blockSize));
+                    } else if (
+                        label === 0xFF && blockIndex > 0 &&
+                        (applicationId === 'NETSCAPE2.0' || applicationId === 'ANIMEXTS1.0') &&
+                        blockSize >= 3 && bytes[blockStart] === 0x01
+                    ) {
+                        loopCountOffset = blockStart + 1;
+                        loopCount = bytes[loopCountOffset] | (bytes[loopCountOffset + 1] << 8);
+                    }
+                    offset += blockSize;
+                    blockIndex += 1;
+                }
+                if (offset > bytes.length) return { status: 'incomplete' };
+                continue;
+            }
+
+            if (marker === 0x2C) {
+                const descriptorStart = offset - 1;
+                if (offset + 9 > bytes.length) return { status: 'incomplete' };
+                const imagePacked = bytes[offset + 8];
+                offset += 9;
+                if (imagePacked & 0x80) {
+                    const localTableBytes = 3 * (2 ** ((imagePacked & 0x07) + 1));
+                    offset += localTableBytes;
+                }
+                if (offset > bytes.length) return { status: 'incomplete' };
+                if (loopCountOffset >= 0) {
+                    return { status: loopCount === 0 ? 'infinite' : 'finite', loopCount, loopCountOffset, firstImageOffset: descriptorStart };
+                }
+                return { status: 'missing', firstImageOffset: descriptorStart };
+            }
+
+            return { status: 'invalid' };
+        }
+
+        return { status: offset >= bytes.length ? 'incomplete' : 'invalid' };
+    }
+
+    function normalizeGifLoopingBytes(input) {
+        const bytes = input instanceof Uint8Array ? input : new Uint8Array(input || 0);
+        const metadata = readGifLoopMetadata(bytes);
+        if (metadata.status === 'infinite') {
+            return { bytes, changed: false, status: 'infinite', loopCount: 0 };
+        }
+        if (metadata.status !== 'finite' && metadata.status !== 'missing') {
+            return { bytes, changed: false, status: metadata.status, loopCount: null };
+        }
+
+        if (metadata.status === 'finite') {
+            const normalized = bytes.slice();
+            normalized[metadata.loopCountOffset] = 0;
+            normalized[metadata.loopCountOffset + 1] = 0;
+            return { bytes: normalized, changed: true, status: 'normalized', loopCount: 0 };
+        }
+
+        const insertion = metadata.firstImageOffset;
+        if (!Number.isInteger(insertion) || insertion < 13 || insertion > bytes.length) {
+            return { bytes, changed: false, status: 'invalid', loopCount: null };
+        }
+
+        const extension = new Uint8Array([
+            0x21, 0xFF, 0x0B,
+            0x4E, 0x45, 0x54, 0x53, 0x43, 0x41, 0x50, 0x45, 0x32, 0x2E, 0x30,
+            0x03, 0x01, 0x00, 0x00, 0x00
+        ]);
+        const normalized = new Uint8Array(bytes.length + extension.length);
+        normalized.set(bytes.subarray(0, insertion), 0);
+        // Application loop extensions belong to GIF89a. Upgrade a legacy GIF87a
+        // header when adding the extension so the resulting stream remains valid.
+        if (normalized[3] === 0x38 && normalized[4] === 0x37 && normalized[5] === 0x61) {
+            normalized[4] = 0x39;
+        }
+        normalized.set(extension, insertion);
+        normalized.set(bytes.subarray(insertion), insertion + extension.length);
+        return { bytes: normalized, changed: true, status: 'normalized', loopCount: 0 };
+    }
+
+    function createGifLoopNormalizer(adapter) {
+        const cache = new Map();
+        let sequence = 0;
+
+        function touch(record, entry) {
+            entry.lastUsed = ++sequence;
+            cache.delete(record);
+            cache.set(record, entry);
+        }
+
+        function entryIsInUse(record, entry) {
+            if (record.tileVisible) return true;
+            const tile = state.tiles?.get(record);
+            const image = tile?.querySelector('img');
+            if (!image || !entry.objectURL) return false;
+            return image.getAttribute('src') === entry.url || image.src === entry.url;
+        }
+
+        function prune(activeRecord = null) {
+            let cachedBytes = 0;
+            for (const entry of cache.values()) cachedBytes += entry.byteLength || 0;
+            if (cache.size <= GIF_LOOP_CACHE_LIMIT && cachedBytes <= GIF_LOOP_CACHE_MAX_BYTES) return;
+
+            const candidates = Array.from(cache.entries())
+                .filter(([record, entry]) => record !== activeRecord && !entry.pending && !entryIsInUse(record, entry))
+                .sort((a, b) => a[1].lastUsed - b[1].lastUsed);
+            while ((cache.size > GIF_LOOP_CACHE_LIMIT || cachedBytes > GIF_LOOP_CACHE_MAX_BYTES) && candidates.length) {
+                const [record, entry] = candidates.shift();
+                cache.delete(record);
+                cachedBytes -= entry.byteLength || 0;
+                if (entry.objectURL) {
+                    try { URL.revokeObjectURL(entry.objectURL); } catch (_) { /* Ignore URL cleanup errors. */ }
+                }
+            }
+        }
+
+        function getSource(record, active = false) {
+            const originalURL = record && (record.gifURL || record.src);
+            if (!record || !isGifURL(originalURL)) return Promise.resolve(originalURL || '');
+
+            const existing = cache.get(record);
+            if (existing && existing.originalURL === originalURL) {
+                touch(record, existing);
+                return existing.promise || Promise.resolve(existing.url || originalURL);
+            }
+            if (existing?.controller) {
+                try { existing.controller.abort(); } catch (_) { /* Ignore stale request cancellation. */ }
+            }
+            if (existing?.objectURL) {
+                try { URL.revokeObjectURL(existing.objectURL); } catch (_) { /* Ignore URL cleanup errors. */ }
+            }
+
+            const entry = {
+                originalURL,
+                url: originalURL,
+                objectURL: '',
+                pending: true,
+                controller: null,
+                byteLength: 0,
+                lastUsed: ++sequence,
+                promise: null
+            };
+            cache.set(record, entry);
+
+            entry.promise = (async () => {
+                try {
+                    if (!adapter || typeof adapter.fetchGifBytes !== 'function' || typeof Blob !== 'function' || typeof URL.createObjectURL !== 'function') {
+                        return originalURL;
+                    }
+                    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+                    entry.controller = controller;
+                    if (typeof adapter.fetchGifHeaderBytes === 'function') {
+                        const headerBytes = await adapter.fetchGifHeaderBytes(originalURL, GIF_MAX_HEADER_BYTES, controller);
+                        if (headerBytes instanceof Uint8Array && readGifLoopMetadata(headerBytes).status === 'infinite') {
+                            return originalURL;
+                        }
+                    }
+                    const bytes = await adapter.fetchGifBytes(originalURL, GIF_MAX_NORMALIZE_BYTES, controller);
+                    if (!(bytes instanceof Uint8Array) || bytes.length === 0 || bytes.length > GIF_MAX_NORMALIZE_BYTES) {
+                        return originalURL;
+                    }
+                    if (cache.get(record) !== entry) return originalURL;
+                    const normalized = normalizeGifLoopingBytes(bytes);
+                    if (!normalized.changed) return originalURL;
+
+                    const blob = new Blob([normalized.bytes], { type: 'image/gif' });
+                    const objectURL = URL.createObjectURL(blob);
+                    entry.objectURL = objectURL;
+                    entry.url = objectURL;
+                    entry.byteLength = normalized.bytes.byteLength;
+                    return objectURL;
+                } catch (_) {
+                    return originalURL;
+                } finally {
+                    entry.pending = false;
+                    entry.controller = null;
+                    if (cache.get(record) === entry) prune(active ? record : null);
+                }
+            })();
+
+            return entry.promise;
+        }
+
+        function releaseAll() {
+            for (const entry of cache.values()) {
+                if (entry.controller) {
+                    try { entry.controller.abort(); } catch (_) { /* Ignore request cancellation. */ }
+                }
+                if (entry.objectURL) {
+                    try { URL.revokeObjectURL(entry.objectURL); } catch (_) { /* Ignore URL cleanup errors. */ }
+                }
+            }
+            cache.clear();
+        }
+
+        return { getSource, releaseAll };
+    }
 
     // --- src/core/webp-prober.js ---
     function isGifURL(value) {
@@ -390,6 +628,15 @@
     }
 
     // --- src/core/grid.js ---
+    function distributeMasonryRecords(records, columnCount) {
+        const count = Math.max(1, Math.floor(Number(columnCount) || 1));
+        const columns = Array.from({ length: count }, () => []);
+        records.forEach((record, itemIndex) => {
+            columns[itemIndex % count].push({ record, itemIndex });
+        });
+        return columns;
+    }
+
     function touchGifPreviewCache(record, canvas) {
         state.gifPreviewCache.delete(record);
         state.gifPreviewCache.set(record, canvas);
@@ -690,19 +937,27 @@
         }
         .gallery-panel { padding: 5px 4px max(18px, env(safe-area-inset-bottom)); }
         .gallery-grid {
-          display: block;
-          columns: 3;
+          --gallery-column-count: 3;
+          display: grid;
+          grid-template-columns: repeat(var(--gallery-column-count), minmax(0, 1fr));
+          align-items: start;
           column-gap: 4px;
+        }
+        .gallery-column {
+          display: flex;
+          flex-direction: column;
+          align-items: stretch;
+          gap: 4px;
+          min-width: 0;
         }
         .tile {
           position: relative;
-          display: inline-block;
+          display: block;
+          align-self: start;
           width: 100%;
-          margin: 0 0 4px;
+          margin: 0;
           padding: 0;
           overflow: hidden;
-          vertical-align: top;
-          break-inside: avoid;
           border: 0;
           border-radius: 2px;
           background: #e8e8e5;
@@ -771,19 +1026,6 @@
           font-size: 10px;
           line-height: 1.3;
           text-align: center;
-        }
-        @supports (display: grid-lanes) {
-          .gallery-grid {
-            display: grid-lanes;
-            grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 4px;
-            columns: initial;
-          }
-          .tile {
-            display: block;
-            width: auto;
-            margin: 0;
-          }
         }
         .empty {
           min-height: 50vh;
@@ -1022,11 +1264,8 @@
         }
         @media (min-width: 680px) {
           .gallery-panel { padding-left: 10px; padding-right: 10px; }
-          .gallery-grid { columns: 4; column-gap: 7px; }
-          .tile { margin-bottom: 7px; }
-          @supports (display: grid-lanes) {
-            .gallery-grid { grid-template-columns: repeat(4, minmax(0,1fr)); gap: 7px; columns: initial; }
-          }
+          .gallery-grid { --gallery-column-count: 4; column-gap: 7px; }
+          .gallery-column { gap: 7px; }
           .details-panel { padding-left: max(24px, calc((100vw - 700px)/2)); padding-right: max(24px, calc((100vw - 700px)/2)); }
           .viewer-top { padding-left: 22px; padding-right: 22px; }
           .viewer-image { max-width: min(100%, 1400px); }
@@ -1144,6 +1383,7 @@
         if (document.getElementById('via-gallery-host')) return;
 
         const webpProber = createWebpAnimationProber(adapter);
+        const gifLoopNormalizer = createGifLoopNormalizer(adapter);
 
         const host = document.createElement('div');
         host.id = 'via-gallery-host';
@@ -1168,12 +1408,14 @@
         const viewerBack = $('viewerBack');
         const viewerPrev = $('viewerPrev');
         const viewerNext = $('viewerNext');
-        const viewerImage = $('viewerImage');
+        let viewerImage = $('viewerImage');
         const viewerVideo = $('viewerVideo');
         const viewerDownload = $('viewerDownload');
         const viewerTop = $('viewerTop');
         const viewerCounter = $('viewerCounter');
         const toast = $('toast');
+        let masonryColumns = [];
+        let masonryResizeObserver = null;
 
         function scheduleWebpProbe(record) {
             if (!record || record.type !== 'image' || !record.webpCandidateURL || record.webpProbeStatus !== 'pending') return;
@@ -1564,9 +1806,14 @@
             stopViewerVideo();
             state.viewerLoadToken += 1;
             stopViewerImage();
-            for (const tile of state.tiles.values()) state.tileObserver?.unobserve(tile);
+            for (const [record, tile] of state.tiles) {
+                state.tileObserver?.unobserve(tile);
+                record.tileVisible = false;
+            }
             state.tiles.clear();
             galleryGrid.replaceChildren();
+            masonryColumns = [];
+            state.masonryColumnCount = 0;
             clearGifPreviewCache();
             setOverflowLocked(false);
             resetZoom();
@@ -1665,6 +1912,35 @@
             });
         }
 
+        function getMasonryColumnCount() {
+            const configured = Number.parseInt(getComputedStyle(galleryGrid).getPropertyValue('--gallery-column-count'), 10);
+            return Number.isFinite(configured) && configured > 0 ? configured : 3;
+        }
+
+        function createMasonryColumn(index) {
+            const column = document.createElement('div');
+            column.className = 'gallery-column';
+            column.setAttribute('role', 'group');
+            column.setAttribute('aria-label', `Gallery column ${index + 1}`);
+            return column;
+        }
+
+        function ensureMasonryColumns(count, records) {
+            if (masonryColumns.length === count && masonryColumns.every((column) => column.parentNode === galleryGrid)) {
+                return false;
+            }
+
+            const nextColumns = Array.from({ length: count }, (_, index) => createMasonryColumn(index));
+            records.forEach((record, itemIndex) => {
+                const tile = state.tiles.get(record);
+                if (tile) nextColumns[itemIndex % count].appendChild(tile);
+            });
+            galleryGrid.replaceChildren(...nextColumns);
+            masonryColumns = nextColumns;
+            state.masonryColumnCount = count;
+            return true;
+        }
+
         function ensureTileObserver() {
             if (state.tileObserver || typeof IntersectionObserver !== 'function') return;
             state.tileObserver = new IntersectionObserver((entries) => {
@@ -1672,7 +1948,10 @@
                     const record = state.tileRecordMap.get(entry.target);
                     if (!record) return;
                     record.tileVisible = entry.isIntersecting;
-                    if (entry.isIntersecting && record.isGif && !gifsShouldAnimateInGrid() && isGifDisplaySource(record)) {
+                    if (!entry.isIntersecting || !record.isGif || !isGifDisplaySource(record)) return;
+                    if (gifsShouldAnimateInGrid()) {
+                        startGridGifPlayback(record, entry.target);
+                    } else {
                         captureStaticGifPreview(record);
                         updateTile(entry.target, record, state.filteredRecords.indexOf(record));
                     }
@@ -1693,6 +1972,27 @@
             return tile;
         }
 
+        function startGridGifPlayback(record, tile, forceRestart = false) {
+            if (!gifsShouldAnimateInGrid() || !record?.isGif || !isGifDisplaySource(record)) return;
+            const image = tile?.querySelector('img');
+            if (!image || !tile.isConnected) return;
+            const signature = tile.dataset.renderSignature;
+            image.loading = 'eager';
+            gifLoopNormalizer.getSource(record, false).then((playbackURL) => {
+                if (!playbackURL || !tile.isConnected || state.tiles.get(record) !== tile) return;
+                if (!gifsShouldAnimateInGrid() || tile.dataset.renderSignature !== signature || tile.querySelector('img') !== image) return;
+                const currentURL = image.getAttribute('src') || '';
+                if (forceRestart && currentURL) image.removeAttribute('src');
+                if (forceRestart || image.dataset.gifPlaybackSource !== playbackURL || !image.getAttribute('src')) {
+                    image.dataset.gifPlaybackSource = playbackURL;
+                    image.src = playbackURL;
+                }
+            }).catch(() => {
+                if (!tile.isConnected || !gifsShouldAnimateInGrid() || tile.querySelector('img') !== image) return;
+                if (!image.getAttribute('src')) image.src = record.gifURL || record.src;
+            });
+        }
+
         function updateTile(tile, record, index) {
             if (record.type === 'image' && record.isGif && !gifsShouldAnimateInGrid() && isGifDisplaySource(record) && record.tileVisible) {
                 captureStaticGifPreview(record);
@@ -1700,7 +2000,10 @@
             const signature = tileSignature(record);
             const labelType = record.type === 'video' ? 'video' : (record.isGif ? 'GIF' : 'image');
             tile.setAttribute('aria-label', `Open ${labelType} ${Math.max(0, index) + 1} of ${state.filteredRecords.length}${record.alt || record.title ? `: ${record.alt || record.title}` : ''}`);
-            if (tile.dataset.renderSignature === signature) return;
+            if (tile.dataset.renderSignature === signature) {
+                if (record.isGif && gifsShouldAnimateInGrid() && record.tileVisible) startGridGifPlayback(record, tile);
+                return;
+            }
 
             tile.className = `tile${record.type === 'video' ? ' is-video' : ''}${record.isGif ? ' is-gif' : ''}`;
             tile.replaceChildren();
@@ -1708,7 +2011,6 @@
             if (record.type === 'video') {
                 if (record.poster) {
                     const poster = document.createElement('img');
-                    poster.src = record.poster;
                     poster.alt = '';
                     poster.loading = 'lazy';
                     poster.decoding = 'async';
@@ -1724,6 +2026,7 @@
                         tile.prepend(createVideoPlaceholder(record));
                     }, { once: true });
                     tile.appendChild(poster);
+                    poster.src = record.poster;
                 } else {
                     tile.appendChild(createVideoPlaceholder(record));
                 }
@@ -1739,14 +2042,12 @@
                     tile.appendChild(durationNode);
                 }
             } else {
-                const useAnimatedGif = record.isGif && gifsShouldAnimateInGrid() && record.gifURL;
+                const useAnimatedGif = record.isGif && gifsShouldAnimateInGrid() && (record.gifURL || record.src);
                 const needsStaticGifFrame = record.isGif && !gifsShouldAnimateInGrid() && isGifDisplaySource(record);
                 if (needsStaticGifFrame) {
                     const canvas = record.staticPreviewCanvas || captureStaticGifPreview(record);
                     if (canvas) {
-                        if (record.width && record.height) {
-                            canvas.style.aspectRatio = `${record.width} / ${record.height}`;
-                        }
+                        if (record.width && record.height) canvas.style.aspectRatio = `${record.width} / ${record.height}`;
                         tile.appendChild(canvas);
                     } else {
                         const placeholder = document.createElement('span');
@@ -1756,9 +2057,8 @@
                     }
                 } else {
                     const image = document.createElement('img');
-                    image.src = useAnimatedGif ? record.gifURL : record.src;
                     image.alt = record.alt || '';
-                    image.loading = 'lazy';
+                    image.loading = useAnimatedGif ? 'eager' : 'lazy';
                     image.decoding = 'async';
                     image.draggable = false;
                     if (record.width && record.height) {
@@ -1766,9 +2066,20 @@
                         image.height = record.height;
                     }
                     image.addEventListener('error', () => {
-                        if (tile.isConnected && tile.dataset.renderSignature === signature) tile.classList.add('is-broken');
-                    }, { once: true });
+                        if (!tile.isConnected || tile.dataset.renderSignature !== signature) return;
+                        const originalGifURL = record.isGif ? (record.gifURL || record.src) : '';
+                        if (originalGifURL && image.dataset.gifPlaybackSource && image.dataset.gifPlaybackSource !== originalGifURL) {
+                            // If a page policy blocks the normalized Blob URL, preserve the
+                            // original media as a display fallback rather than leaving a broken tile.
+                            image.dataset.gifPlaybackSource = originalGifURL;
+                            tile.classList.remove('is-broken');
+                            image.src = originalGifURL;
+                            return;
+                        }
+                        tile.classList.add('is-broken');
+                    });
                     tile.appendChild(image);
+                    if (!useAnimatedGif) image.src = record.src;
                 }
                 if (record.isGif) {
                     const gifBadge = document.createElement('span');
@@ -1778,6 +2089,7 @@
                 }
             }
             tile.dataset.renderSignature = signature;
+            if (record.isGif && gifsShouldAnimateInGrid() && record.tileVisible) startGridGifPlayback(record, tile);
         }
 
         function renderGrid() {
@@ -1795,16 +2107,31 @@
                 }
             }
 
-            records.forEach((record, index) => {
+            const columnCount = getMasonryColumnCount();
+            const columnsChanged = ensureMasonryColumns(columnCount, records);
+            const columnRecords = distributeMasonryRecords(records, columnCount).map((items) => items.map(({ record, itemIndex }) => {
                 let tile = state.tiles.get(record);
                 if (!tile) tile = createTile(record);
-                updateTile(tile, record, index);
-                const currentAtIndex = galleryGrid.children[index] || null;
-                if (currentAtIndex !== tile) galleryGrid.insertBefore(tile, currentAtIndex);
-                state.tileObserver?.observe(tile);
-            });
-            refreshFallbackGifPreviews();
+                return { record, tile, itemIndex };
+            }));
 
+            columnRecords.forEach((items, columnIndex) => {
+                const column = masonryColumns[columnIndex];
+                items.forEach(({ record, tile, itemIndex }, positionInColumn) => {
+                    const wasConnected = tile.isConnected;
+                    const previousParent = tile.parentNode;
+                    const currentAtPosition = column.children[positionInColumn] || null;
+                    const moved = previousParent !== column || currentAtPosition !== tile;
+                    if (moved) column.insertBefore(tile, currentAtPosition);
+                    updateTile(tile, record, itemIndex);
+                    if ((columnsChanged || (wasConnected && moved)) && record.isGif && gifsShouldAnimateInGrid() && record.tileVisible) {
+                        startGridGifPlayback(record, tile, true);
+                    }
+                    state.tileObserver?.observe(tile);
+                });
+            });
+
+            refreshFallbackGifPreviews();
             galleryEmpty.hidden = records.length > 0;
             galleryGrid.hidden = records.length === 0;
             if (!records.length) {
@@ -1817,6 +2144,7 @@
                 }
             }
             updateCollectionStats(records);
+            if (columnsChanged) state.masonryColumnCount = columnCount;
         }
 
         function refreshFallbackGifPreviews() {
@@ -1826,7 +2154,9 @@
                 const rect = tile.getBoundingClientRect();
                 const nearViewport = rect.bottom >= panelRect.top - 220 && rect.top <= panelRect.bottom + 220;
                 record.tileVisible = nearViewport;
-                if (nearViewport && record.isGif && !gifsShouldAnimateInGrid() && isGifDisplaySource(record)) {
+                if (!nearViewport || !record.isGif || !isGifDisplaySource(record)) continue;
+                if (gifsShouldAnimateInGrid()) startGridGifPlayback(record, tile);
+                else {
                     captureStaticGifPreview(record);
                     updateTile(tile, record, state.filteredRecords.indexOf(record));
                 }
@@ -1848,7 +2178,7 @@
                     const nextIndex = preservedIndex >= 0 ? preservedIndex : Math.min(state.viewerIndex, updated.length - 1);
                     const nextRecord = updated[nextIndex];
                     const expectedSource = nextRecord.type === 'video' ? nextRecord.src : (nextRecord.isGif && nextRecord.gifURL ? nextRecord.gifURL : nextRecord.src);
-                    const displayedSource = nextRecord.type === 'video' ? viewerVideo.getAttribute('src') : viewerImage.getAttribute('src');
+                    const displayedSource = nextRecord.type === 'video' ? viewerVideo.getAttribute('src') : (viewerImage.dataset.viaGallerySource || viewerImage.getAttribute('src'));
                     const selectionChanged = nextIndex !== state.viewerIndex || nextRecord !== previousRecord || displayedSource !== expectedSource;
                     state.viewerIndex = nextIndex;
                     viewerCounter.textContent = `${String(state.viewerIndex + 1).padStart(2, '0')} / ${String(updated.length).padStart(2, '0')}`;
@@ -1877,6 +2207,19 @@
             viewerImage.onerror = null;
             viewerImage.removeAttribute('src');
             viewerImage.classList.remove('is-loading');
+        }
+
+        function replaceViewerImageElement() {
+            const previous = viewerImage;
+            stopViewerImage();
+            const replacement = previous.cloneNode(false);
+            replacement.removeAttribute('src');
+            replacement.removeAttribute('data-via-gallery-loop-source');
+            replacement.classList.remove('is-loading');
+            replacement.style.transform = 'translate3d(0,0,0) scale(1)';
+            previous.replaceWith(replacement);
+            viewerImage = replacement;
+            return replacement;
         }
 
         function syncViewerZoomState() {
@@ -2086,19 +2429,39 @@
                 setViewerControls(true);
             } else {
                 stopViewerVideo();
-                viewerImage.hidden = false;
-                viewerImage.classList.add('is-loading');
-                viewerImage.alt = record.alt || '';
-                viewerImage.onload = () => {
-                    if (loadToken === state.viewerLoadToken && currentViewerRecord() === record) viewerImage.classList.remove('is-loading');
+                const image = replaceViewerImageElement();
+                image.dataset.viaGallerySource = viewerURL;
+                image.hidden = false;
+                image.classList.add('is-loading');
+                image.alt = record.alt || '';
+                image.onload = () => {
+                    if (loadToken === state.viewerLoadToken && currentViewerRecord() === record) image.classList.remove('is-loading');
                 };
-                viewerImage.onerror = () => {
-                    if (loadToken === state.viewerLoadToken && currentViewerRecord() === record) {
-                        viewerImage.classList.remove('is-loading');
-                        showToast('This image could not be loaded at its discovered URL.');
+                image.onerror = () => {
+                    if (loadToken !== state.viewerLoadToken || currentViewerRecord() !== record || image !== viewerImage) return;
+                    if (record.isGif && image.dataset.viaGalleryLoopSource === 'normalized') {
+                        // Keep the original source usable if a page policy blocks Blob URLs.
+                        image.dataset.viaGalleryLoopSource = 'original';
+                        image.src = viewerURL;
+                        return;
                     }
+                    image.classList.remove('is-loading');
+                    showToast('This image could not be loaded at its discovered URL.');
                 };
-                viewerImage.src = viewerURL;
+
+                if (record.isGif && isGifURL(viewerURL)) {
+                    gifLoopNormalizer.getSource(record, true).then((playbackURL) => {
+                        if (loadToken !== state.viewerLoadToken || currentViewerRecord() !== record || !state.isViewerOpen || image !== viewerImage) return;
+                        image.dataset.viaGalleryLoopSource = playbackURL && playbackURL !== viewerURL ? 'normalized' : 'original';
+                        image.src = playbackURL || viewerURL;
+                    }).catch(() => {
+                        if (loadToken === state.viewerLoadToken && currentViewerRecord() === record && image === viewerImage) {
+                            image.src = viewerURL;
+                        }
+                    });
+                } else {
+                    image.src = viewerURL;
+                }
             }
             viewerCounter.textContent = `${String(state.viewerIndex + 1).padStart(2, '0')} / ${String(records.length).padStart(2, '0')}`;
             updateViewerNavButtons();
@@ -2656,6 +3019,25 @@
             stopViewerImage();
         });
 
+        window.addEventListener('unload', () => {
+            gifLoopNormalizer.releaseAll();
+        });
+
+        if (typeof ResizeObserver === 'function') {
+            masonryResizeObserver = new ResizeObserver(() => {
+                const nextCount = getMasonryColumnCount();
+                if (nextCount !== state.masonryColumnCount && state.isOpen && state.activeTab === 'grid' && !state.isViewerOpen) {
+                    renderGrid();
+                }
+            });
+            masonryResizeObserver.observe(galleryGrid);
+        } else {
+            window.addEventListener('resize', () => {
+                const nextCount = getMasonryColumnCount();
+                if (nextCount !== state.masonryColumnCount && state.isOpen && state.activeTab === 'grid' && !state.isViewerOpen) renderGrid();
+            }, { passive: true });
+        }
+
         window.addEventListener('pageshow', () => {
             if (!state.pageSuspended) return;
             state.pageSuspended = false;
@@ -2801,6 +3183,235 @@
         });
     }
 
+
+    async function readLimitedGifResponse(response, maxBytes, controller = null) {
+        if (!response || !response.ok) throw new Error(`HTTP ${response ? response.status : 'unknown'}`);
+        const declaredLength = Number(response.headers?.get?.('content-length') || 0);
+        if (declaredLength > maxBytes) {
+            try { controller?.abort(); } catch (_) { /* Ignore cancellation errors. */ }
+            throw new Error('GIF exceeds normalization size limit');
+        }
+
+        if (!response.body || typeof response.body.getReader !== 'function') {
+            const buffer = await response.arrayBuffer();
+            if (buffer.byteLength > maxBytes) throw new Error('GIF exceeds normalization size limit');
+            return new Uint8Array(buffer);
+        }
+
+        const reader = response.body.getReader();
+        const chunks = [];
+        let total = 0;
+        try {
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                if (!value) continue;
+                total += value.byteLength;
+                if (total > maxBytes) {
+                    try { await reader.cancel(); } catch (_) { /* Ignore cancellation errors. */ }
+                    try { controller?.abort(); } catch (_) { /* Ignore abort errors. */ }
+                    throw new Error('GIF exceeds normalization size limit');
+                }
+                chunks.push(value);
+            }
+        } finally {
+            try { reader.releaseLock(); } catch (_) { /* Ignore stream cleanup errors. */ }
+        }
+
+        const bytes = new Uint8Array(total);
+        let offset = 0;
+        chunks.forEach((chunk) => {
+            bytes.set(chunk, offset);
+            offset += chunk.byteLength;
+        });
+        return bytes;
+    }
+
+
+    function fetchGifHeaderBytesViaFetch(url, maxBytes, externalController = null) {
+        if (typeof fetch !== 'function') return Promise.reject(new Error('fetch unavailable'));
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        let onExternalAbort = null;
+        if (externalController && controller) {
+            if (externalController.signal.aborted) {
+                controller.abort();
+                return Promise.reject(new Error('Aborted'));
+            }
+            onExternalAbort = () => controller.abort();
+            externalController.signal.addEventListener('abort', onExternalAbort, { once: true });
+        }
+        const timer = window.setTimeout(() => {
+            try { controller?.abort(); } catch (_) { /* Ignore timeout abort errors. */ }
+        }, WEBP_PROBE_TIMEOUT_MS + 1000);
+
+        return fetch(url, {
+            method: 'GET',
+            headers: { Range: `bytes=0-${Math.max(0, maxBytes - 1)}` },
+            credentials: 'same-origin',
+            cache: 'force-cache',
+            signal: controller ? controller.signal : undefined
+        }).then(async (response) => {
+            if (!response.ok && response.status !== 206) throw new Error(`HTTP ${response.status}`);
+            if (!response.body || typeof response.body.getReader !== 'function') {
+                const buffer = await response.arrayBuffer();
+                return new Uint8Array(buffer, 0, Math.min(buffer.byteLength, maxBytes));
+            }
+            const reader = response.body.getReader();
+            const chunks = [];
+            let total = 0;
+            try {
+                while (total < maxBytes) {
+                    const { done, value } = await reader.read();
+                    if (done || !value) break;
+                    const chunk = value.subarray(0, Math.min(value.byteLength, maxBytes - total));
+                    chunks.push(chunk);
+                    total += chunk.byteLength;
+                }
+            } finally {
+                try { await reader.cancel(); } catch (_) { /* Ignore stream cancel errors. */ }
+                try { reader.releaseLock(); } catch (_) { /* Ignore stream cleanup errors. */ }
+            }
+            const bytes = new Uint8Array(total);
+            let offset = 0;
+            chunks.forEach((chunk) => { bytes.set(chunk, offset); offset += chunk.byteLength; });
+            return bytes;
+        }).finally(() => {
+            window.clearTimeout(timer);
+            if (externalController && onExternalAbort) {
+                externalController.signal.removeEventListener('abort', onExternalAbort);
+            }
+        });
+    }
+
+    function fetchGifHeaderBytesViaGM(url, maxBytes, externalController = null) {
+        if (typeof GM_xmlhttpRequest !== 'function') return Promise.resolve(null);
+        return new Promise((resolve) => {
+            let settled = false;
+            let requestHandle = null;
+            const finish = (bytes) => {
+                if (settled) return;
+                settled = true;
+                if (externalController?.signal && onExternalAbort) externalController.signal.removeEventListener('abort', onExternalAbort);
+                resolve(bytes);
+            };
+            const onExternalAbort = () => {
+                try { requestHandle?.abort?.(); } catch (_) { /* Ignore abort errors. */ }
+                finish(null);
+            };
+            if (externalController?.signal) {
+                if (externalController.signal.aborted) { finish(null); return; }
+                externalController.signal.addEventListener('abort', onExternalAbort, { once: true });
+            }
+            try {
+                requestHandle = GM_xmlhttpRequest({
+                    method: 'GET',
+                    url,
+                    headers: { Range: `bytes=0-${Math.max(0, maxBytes - 1)}` },
+                    responseType: 'arraybuffer',
+                    timeout: 7000,
+                    onprogress: (event) => {
+                        if (settled || !event || event.loaded < maxBytes || !(event.response instanceof ArrayBuffer)) return;
+                        finish(new Uint8Array(event.response, 0, Math.min(event.response.byteLength, maxBytes)));
+                        try { requestHandle?.abort?.(); } catch (_) { /* Ignore abort errors. */ }
+                    },
+                    onload: (event) => {
+                        const buffer = event?.response;
+                        finish(buffer instanceof ArrayBuffer ? new Uint8Array(buffer, 0, Math.min(buffer.byteLength, maxBytes)) : null);
+                    },
+                    onerror: () => finish(null),
+                    ontimeout: () => finish(null),
+                    onabort: () => finish(null)
+                });
+            } catch (_) { finish(null); }
+        });
+    }
+
+    function fetchGifBytesViaFetch(url, maxBytes, externalController = null) {
+        if (typeof fetch !== 'function') return Promise.reject(new Error('fetch unavailable'));
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        let onExternalAbort = null;
+        if (externalController && controller) {
+            if (externalController.signal.aborted) {
+                controller.abort();
+                return Promise.reject(new Error('Aborted'));
+            }
+            onExternalAbort = () => controller.abort();
+            externalController.signal.addEventListener('abort', onExternalAbort, { once: true });
+        }
+        const timer = window.setTimeout(() => {
+            try { controller?.abort(); } catch (_) { /* Ignore timeout abort errors. */ }
+        }, 25000);
+
+        return fetch(url, {
+            method: 'GET',
+            credentials: 'same-origin',
+            cache: 'force-cache',
+            signal: controller ? controller.signal : undefined
+        })
+            .then((response) => readLimitedGifResponse(response, maxBytes, controller))
+            .finally(() => {
+                window.clearTimeout(timer);
+                if (externalController && onExternalAbort) {
+                    externalController.signal.removeEventListener('abort', onExternalAbort);
+                }
+            });
+    }
+
+    function fetchGifBytesViaGM(url, maxBytes, externalController = null) {
+        if (typeof GM_xmlhttpRequest !== 'function') return Promise.resolve(null);
+        return new Promise((resolve) => {
+            let settled = false;
+            let requestHandle = null;
+            const finish = (bytes) => {
+                if (settled) return;
+                settled = true;
+                if (externalController && onExternalAbort) {
+                    externalController.signal.removeEventListener('abort', onExternalAbort);
+                }
+                resolve(bytes);
+            };
+            const onExternalAbort = () => {
+                try { requestHandle?.abort?.(); } catch (_) { /* Ignore abort errors. */ }
+                finish(null);
+            };
+
+            if (externalController?.signal) {
+                if (externalController.signal.aborted) {
+                    finish(null);
+                    return;
+                }
+                externalController.signal.addEventListener('abort', onExternalAbort, { once: true });
+            }
+
+            try {
+                requestHandle = GM_xmlhttpRequest({
+                    method: 'GET',
+                    url,
+                    responseType: 'arraybuffer',
+                    timeout: 25000,
+                    onprogress: (event) => {
+                        if (settled || !event || event.loaded <= maxBytes) return;
+                        try { requestHandle?.abort?.(); } catch (_) { /* Ignore abort errors. */ }
+                        finish(null);
+                    },
+                    onload: (event) => {
+                        const buffer = event?.response;
+                        if (!(buffer instanceof ArrayBuffer) || buffer.byteLength === 0 || buffer.byteLength > maxBytes) {
+                            finish(null);
+                            return;
+                        }
+                        finish(new Uint8Array(buffer));
+                    },
+                    onerror: () => finish(null),
+                    ontimeout: () => finish(null),
+                    onabort: () => finish(null)
+                });
+            } catch (_) {
+                finish(null);
+            }
+        });
+    }
+
     function createUserscriptAdapter() {
         return {
             target: 'userscript',
@@ -2843,6 +3454,25 @@
             fetchHeaderBytes(url, minBytes = WEBP_HEADER_MIN_BYTES, controller = null) {
                 return fetchBytesViaFetch(url, minBytes, controller)
                     .catch(() => fetchBytesViaGM(url, minBytes, controller))
+                    .catch(() => null);
+            },
+            fetchGifHeaderBytes(url, maxBytes, controller = null) {
+                return fetchGifHeaderBytesViaFetch(url, maxBytes, controller)
+                    .catch(() => {
+                        if (controller?.signal?.aborted) return null;
+                        return fetchGifHeaderBytesViaGM(url, maxBytes, controller);
+                    })
+                    .catch(() => null);
+            },
+            fetchGifBytes(url, maxBytes, controller = null) {
+                if (/^(data:|blob:)/i.test(url)) {
+                    return fetchGifBytesViaFetch(url, maxBytes, controller).catch(() => null);
+                }
+                return fetchGifBytesViaFetch(url, maxBytes, controller)
+                    .catch(() => {
+                        if (controller?.signal?.aborted) return null;
+                        return fetchGifBytesViaGM(url, maxBytes, controller);
+                    })
                     .catch(() => null);
             }
         };

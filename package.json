@@ -1,12 +1,13 @@
 {
   "name": "via-gallery",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "private": true,
   "description": "Turn the current webpage's images, GIFs, animated WebPs and videos into a clean, touch- and desktop-accessible media gallery.",
   "scripts": {
     "build": "node build.mjs",
     "build:userscript": "node build.mjs --target=userscript",
     "build:chromium": "node build.mjs --target=chromium",
-    "validate": "node build.mjs --validate"
+    "validate": "node build.mjs --validate",
+    "test": "node tests/regression.test.mjs"
   }
 }
