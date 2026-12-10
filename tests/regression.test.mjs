@@ -16,6 +16,7 @@ const context = vm.createContext({
 const coreForTests = [
     'src/core/constants.js',
     'src/core/state.js',
+    'src/core/webp-prober.js',
     'src/core/discovery.js',
     'src/core/grid.js',
     'src/core/viewer.js'
@@ -455,4 +456,127 @@ assert.match(chromiumAdapter, /function saveChromiumSiteTheme/);
 assert.match(readme, /per site origin|site-specific theme|per-site theme/i);
 assert.match(readme, /Collection composition/i);
 
-console.log('Passed Via Gallery v1.3.4 regression checks: existing filter/masonry/viewer contracts, D1 composition counts, accessible close control, exact viewer spacing and reticle geometry, Light/Dark/System theme tokens, origin-scoped persistence in userscript and Chromium adapters, and per-site storage isolation.');
+
+
+// v1.3.5 WebP prober initialization and failure safety.
+const webpHeader = new Uint8Array(21);
+webpHeader.set([0x52, 0x49, 0x46, 0x46], 0);
+webpHeader.set([0x57, 0x45, 0x42, 0x50], 8);
+webpHeader.set([0x56, 0x50, 0x38, 0x58], 12);
+webpHeader[20] = 0x02;
+context.__webpHeader = webpHeader;
+const missingWebpDependencyResult = await vm.runInContext(
+    `createWebpAnimationProber({}).probe('https://media.test/missing.webp')`, context
+);
+assert.equal(missingWebpDependencyResult, false, 'missing platform fetch support must resolve safely as unclassified/static');
+let webpFetchCalls = 0;
+context.__webpAdapter = {
+    fetchHeaderBytes: async () => {
+        webpFetchCalls += 1;
+        return context.__webpHeader;
+    }
+};
+vm.runInContext('globalThis.__webpProber = createWebpAnimationProber(globalThis.__webpAdapter)', context);
+const duplicateProbeResults = await Promise.all([
+    vm.runInContext(`globalThis.__webpProber.probe('https://media.test/animated.webp')`, context),
+    vm.runInContext(`globalThis.__webpProber.probe('https://media.test/animated.webp')`, context)
+]);
+assert.deepEqual(duplicateProbeResults, [true, true], 'the prober should detect a valid animated WebP header');
+assert.equal(webpFetchCalls, 1, 'a URL probe should only be fetched once per prober cache entry');
+context.__rejectingWebpAdapter = { fetchHeaderBytes: () => Promise.reject(new Error('synthetic network failure')) };
+const failedProbeResult = await vm.runInContext(
+    `createWebpAnimationProber(globalThis.__rejectingWebpAdapter).probe('https://media.test/rejected.webp')`, context
+);
+assert.equal(failedProbeResult, false, 'a rejected platform probe must resolve safely rather than reject unhandled');
+
+// v1.3.5 interaction ownership: the actual viewer helpers are tested with HTMLMediaElement-like states.
+context.__videoState = { paused: true, ended: false, getRootNode: () => ({ fullscreenElement: null }) };
+context.__videoRecord = { type: 'video' };
+context.__documentState = { fullscreenElement: null, webkitFullscreenElement: null };
+const videoOwns = (expression) => vm.runInContext(expression, context);
+assert.equal(videoOwns('nativeVideoOwnsInteraction(globalThis.__videoRecord, globalThis.__videoState, globalThis.__documentState)'), false,
+    'paused, non-fullscreen video returns interaction to the viewer');
+context.__videoState.paused = false;
+assert.equal(videoOwns('nativeVideoOwnsInteraction(globalThis.__videoRecord, globalThis.__videoState, globalThis.__documentState)'), true,
+    'playing video gives interaction ownership to the native player');
+context.__videoState.paused = true;
+context.__documentState.fullscreenElement = context.__videoState;
+assert.equal(videoOwns('nativeVideoOwnsInteraction(globalThis.__videoRecord, globalThis.__videoState, globalThis.__documentState)'), true,
+    'paused fullscreen video remains under native-player ownership');
+context.__documentState.fullscreenElement = null;
+context.__videoState.webkitDisplayingFullscreen = true;
+assert.equal(videoOwns('nativeVideoOwnsInteraction(globalThis.__videoRecord, globalThis.__videoState, globalThis.__documentState)'), true,
+    'prefixed mobile fullscreen state is recognised');
+context.__videoState.webkitDisplayingFullscreen = false;
+context.__videoState.webkitPresentationMode = 'fullscreen';
+assert.equal(videoOwns('nativeVideoOwnsInteraction(globalThis.__videoRecord, globalThis.__videoState, globalThis.__documentState)'), true,
+    'WebKit presentation-mode fullscreen is recognised');
+context.__videoState.webkitPresentationMode = 'inline';
+context.__videoState.getRootNode = () => ({ fullscreenElement: context.__videoState });
+assert.equal(videoOwns('nativeVideoOwnsInteraction(globalThis.__videoRecord, globalThis.__videoState, globalThis.__documentState)'), true,
+    'fullscreen state is also detected from the video shadow root');
+context.__videoState.getRootNode = () => ({ fullscreenElement: null });
+context.__videoRecord.type = 'image';
+context.__videoState.paused = false;
+assert.equal(videoOwns('nativeVideoOwnsInteraction(globalThis.__videoRecord, globalThis.__videoState, globalThis.__documentState)'), false,
+    'video element state must not claim ownership for image media');
+
+// Wheel classification deliberately ignores ordinary mouse-wheel events and ambiguous large deltas.
+context.__wheel = { deltaMode: 1, deltaX: 0, deltaY: 3, ctrlKey: false };
+assert.equal(vm.runInContext('classifyViewerWheelInput(globalThis.__wheel)', context), null, 'line-mode mouse wheel is ignored');
+context.__wheel = { deltaMode: 0, deltaX: 0, deltaY: 120, ctrlKey: false };
+assert.equal(vm.runInContext('classifyViewerWheelInput(globalThis.__wheel)', context), null, 'large pixel wheel steps are not mistaken for trackpad gestures');
+context.__wheel = { deltaMode: 0, deltaX: 1, deltaY: -18, ctrlKey: false };
+assert.equal(vm.runInContext('classifyViewerWheelInput(globalThis.__wheel)', context), 'trackpad-scroll', 'small vertical pixel deltas are identified as trackpad scrolling');
+context.__wheel = { deltaMode: 0, deltaX: 0, deltaY: -30, ctrlKey: true };
+assert.equal(vm.runInContext('classifyViewerWheelInput(globalThis.__wheel)', context), 'pinch', 'ctrl-modified pixel wheel input is treated as browser/trackpad pinch');
+context.__wheel = { deltaMode: 0, deltaX: 45, deltaY: 8, ctrlKey: false };
+assert.equal(vm.runInContext('classifyViewerWheelInput(globalThis.__wheel)', context), null, 'predominantly horizontal trackpad scrolling is not claimed');
+
+// Integration contracts: ownership checks gate keyboard, touch, wheel and chevron handlers.
+const appV135 = read('src/core/app.js');
+const viewerV135 = read('src/core/viewer.js');
+const templateV135 = read('src/core/template.js');
+const webpV135 = read('src/core/webp-prober.js');
+assert.match(appV135, /const webpProber = createWebpAnimationProber\(adapter \|\| \{\}\)/,
+    'the app must construct its platform-backed WebP prober inside the app scope');
+assert.ok(appV135.indexOf('const webpProber = createWebpAnimationProber') < appV135.indexOf('scanMedia();'),
+    'the WebP prober must be initialized before the first media scan');
+assert.match(appV135, /Promise\.resolve\(\)[\s\S]*?webpProber\.probe\(targetURL\)[\s\S]*?\.catch\(\(\) => \{/,
+    'scheduled probes must guard asynchronous failures');
+assert.match(webpV135, /typeof adapter\.fetchHeaderBytes !== 'function'/,
+    'missing adapter fetch support must be handled safely');
+assert.match(appV135, /function nativeVideoPlayerOwnsInteraction\(\)/);
+assert.match(appV135, /viewerPrev\.hidden = !navigationAvailable/);
+assert.match(appV135, /viewerNext\.hidden = !navigationAvailable/);
+assert.match(appV135, /if \(state\.isViewerOpen && nativeVideoPlayerOwnsInteraction\(\)\) return/,
+    'native player ownership must be checked before keyboard interception');
+assert.match(appV135, /function syncViewerInteractionOwnership\(\)/);
+assert.match(appV135, /'play', 'playing', 'pause', 'ended', 'emptied', 'loadedmetadata'/,
+    'video playback events must refresh ownership');
+assert.match(appV135, /document\.addEventListener\('fullscreenchange', syncViewerInteractionOwnership\)/);
+assert.match(appV135, /shadow\.addEventListener\('fullscreenchange', syncViewerInteractionOwnership\)/);
+assert.match(appV135, /if \(activeRecord\.type === 'video' && nativeVideoPlayerOwnsInteraction\(\)\)/,
+    'touch handlers must immediately relinquish input while the native player owns it');
+assert.match(appV135, /if \(activeRecord\.type === 'video' && state\.gesture\.type !== 'swipe'\)/,
+    'video must never enter image pinch/pan zoom handling');
+assert.match(appV135, /if \(event\.touches\.length > 1 && event\.cancelable\) event\.preventDefault\(\)/,
+    'paused video touch pinches are suppressed without applying zoom');
+assert.match(appV135, /if \(record\.type !== 'image'\) return/,
+    'recognized touchpad gestures do not zoom videos');
+assert.match(appV135, /const inputKind = classifyViewerWheelInput\(event\)/,
+    'wheel handler must classify the input before consuming it');
+assert.match(appV135, /if \(!inputKind\) return/,
+    'unrecognised/ordinary wheel events must not be prevented');
+assert.match(appV135, /viewerPrev\.addEventListener\('click', \(\) => \{ if \(!nativeVideoPlayerOwnsInteraction\(\)\)/);
+assert.match(appV135, /viewerNext\.addEventListener\('click', \(\) => \{ if \(!nativeVideoPlayerOwnsInteraction\(\)\)/);
+assert.match(viewerV135, /function nativeVideoOwnsInteraction\(/);
+assert.match(viewerV135, /function classifyViewerWheelInput\(/);
+assert.match(templateV135, /\.viewer\.is-native-player-owner,[\s\S]*?touch-action: auto/);
+assert.match(templateV135, /\.viewer\.is-native-player-owner \.viewer-nav \{ pointer-events: none; \}/);
+
+assert.match(readme, /paused inline videos allow viewer navigation/i);
+assert.match(readme, /ordinary mouse-wheel events are left untouched/i);
+
+console.log('Passed Via Gallery v1.3.5 regression checks: existing v1.3.4 contracts, WebP prober initialization/failure safety, native video interaction ownership, fullscreen transitions, conservative touchpad-vs-wheel classification, and viewer event-arbitration integration.');
+

@@ -42,7 +42,7 @@ const userscriptHeader = `// ==UserScript==
 // @name         Via Gallery
 // @namespace    https://viayoo.com/userscripts/via-gallery
 // @version      ${version}
-// @description  Turn the current webpage's images, GIFs, animated WebPs and videos into a clean, touch- and desktop-accessible media gallery.
+// @description  Browse the current webpage's images, GIFs, animated WebPs and videos with context-aware viewer controls.
 // @author       OpenAI
 // @match        *://*/*
 // @run-at       document-end
@@ -224,6 +224,25 @@ function validateBuild() {
     for (const [feature, fragment] of v134RequiredFragments) {
         if (!userscriptCode.includes(fragment)) errors.push(`Userscript bundle is missing v1.3.4 ${feature}`);
         if (!chromiumContentCode.includes(fragment)) errors.push(`Chromium content bundle is missing v1.3.4 ${feature}`);
+    }
+
+    const v135RequiredFragments = [
+        ['application-scoped WebP prober initialization', 'const webpProber = createWebpAnimationProber(adapter || {})'],
+        ['safe scheduled WebP probing', 'webpProber.probe(targetURL)'],
+        ['native video interaction ownership', 'function nativeVideoPlayerOwnsInteraction()'],
+        ['video fullscreen ownership detection', 'function isViewerVideoFullscreen('],
+        ['conservative wheel input classification', 'function classifyViewerWheelInput('],
+        ['native-player touch-action release', '.viewer.is-native-player-owner .viewer-stage']
+    ];
+    for (const [feature, fragment] of v135RequiredFragments) {
+        if (!userscriptCode.includes(fragment)) errors.push(`Userscript bundle is missing v1.3.5 ${feature}`);
+        if (!chromiumContentCode.includes(fragment)) errors.push(`Chromium content bundle is missing v1.3.5 ${feature}`);
+    }
+    if (userscriptCode.indexOf('const webpProber = createWebpAnimationProber') > userscriptCode.indexOf('scanMedia();')) {
+        errors.push('Userscript WebP prober initialization must precede the initial scan');
+    }
+    if (chromiumContentCode.indexOf('const webpProber = createWebpAnimationProber') > chromiumContentCode.indexOf('scanMedia();')) {
+        errors.push('Chromium WebP prober initialization must precede the initial scan');
     }
 
     if (errors.length > 0) {

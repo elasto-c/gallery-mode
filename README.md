@@ -143,12 +143,12 @@ Via Gallery remembers a small set of preferences across webpages and future sess
 - **Native-size view:** The `1:1` control maps intrinsic image CSS pixels to CSS pixels, integrated with the existing zoom and pan system. It is not a promise of physical display-pixel accuracy and is not offered for video.
 - **Zoom & pan:**
   - **Touch:** Pinch to zoom (`1×`–`4×`), double-tap to toggle `2.5×` zoom, one-finger drag to pan when zoomed, horizontal swipe for previous/next media, vertical swipe to return to the grid, and tap the image to toggle HUD controls.
-  - **Mouse & trackpad:** Scroll wheel to zoom smoothly toward the cursor, double-click to toggle `2.5×` zoom, click-and-drag to pan when zoomed, and single-click the image to toggle HUD controls.
+  - **Mouse & trackpad:** Double-click to toggle `2.5×` zoom, click-and-drag to pan when zoomed, and single-click the image to toggle HUD controls. Trackpad pinch and two-finger vertical scrolling zoom the image. Ordinary mouse-wheel input is left untouched; browsers do not expose a universal hardware identifier, so only conservative pixel-delta patterns are claimed as trackpad gestures.
 
 #### Keyboard & screen-reader accessibility
 
-- **Navigation:** `ArrowLeft` / `ArrowRight` (or `PageUp` / `PageDown`) for previous/next media when unzoomed, `Home` / `End` to jump to the first or last item, and `Esc` to return to the grid (restoring focus to the active tile).
-- **Zoom & pan:** `+` / `=` to zoom in, `-` to zoom out, `0` to reset zoom, and `ArrowUp` / `ArrowDown` / `ArrowLeft` / `ArrowRight` to pan while zoomed.
+- **Navigation:** `ArrowLeft` / `ArrowRight` (or `PageUp` / `PageDown`) for previous/next media, `Home` / `End` to jump to the first or last item, and `Esc` to return to the grid (restoring focus to the active tile). Left/Right continue to navigate when an image is zoomed; `ArrowUp` / `ArrowDown` pan the enlarged image.
+- **Zoom & pan:** `+` / `=` to zoom in, `-` to zoom out, and `0` to reset zoom.
 - **Actions & HUD:** `D` to download the current item; `H` (or `Space` / `Enter` on the media stage) to show or hide viewer controls without losing focus.
 - **Assistive technology support:** Modal focus trapping, high-contrast `:focus-visible` outlines across light and dark surfaces, `aria-keyshortcuts` metadata, and polite `aria-live` status announcements for item changes and zoom levels.
 
@@ -156,13 +156,17 @@ Via Gallery remembers a small set of preferences across webpages and future sess
 
 The masonry layout uses independent column containers. As a result, keyboard Tab navigation and the DOM reading sequence traverse items column by column, which can differ from the visual row-major position sequence. Each tile's accessible name includes its position in the filtered collection. A reliable cross-browser correction that preserves the existing masonry layout has not been established; this limitation is documented rather than addressed with positive `tabindex` values or fragile ARIA relationships.
 
-#### Video playback
+#### Video playback and interaction ownership
 
 - Reuses the Lightroom viewer shell, navigation controls, mixed-media counter, and download button.
-- Uses native HTML5 `<video controls>` without autoplay; swipe and arrow navigation work outside the lower native control bar.
+- Uses native HTML5 `<video controls>` without autoplay.
+- When a video is paused and not fullscreen, Lightroom owns navigation: horizontal touch swipes, left/right arrow keys, and the Previous/Next controls navigate the collection; vertical swipes return to Grid. Video itself is never pinch-zoomed; recognised two-finger touchpad gestures do nothing in this state.
+- While a video is playing **or** fullscreen, the native player owns input. Lightroom does not consume its keyboard, touch, pointer, wheel or fullscreen interactions, and the application navigation chevrons are hidden until the player returns to the paused, inline state.
+- Playback and fullscreen events update ownership immediately; pausing and leaving fullscreen returns navigation to Lightroom without reopening the viewer.
 
 ## Version history
 
+- **1.3.5** — Establishes context-sensitive Lightroom input ownership: images/GIFs retain swipe navigation and pinch zoom; paused inline videos allow viewer navigation without video zoom; playing or fullscreen video returns input to the native player. Touchpad pinch and two-finger vertical scrolling zoom images using conservative pixel-delta classification while ordinary mouse-wheel events are left untouched. Fixes WebP prober initialization inside the application before initial media discovery and safely handles missing or failed platform requests.
 - **1.3.4** — Adds an unfiltered collection-composition summary to Details using the authoritative image-orientation classifier; introduces a launcher-styled close control in Grid and Details, a 7px Lightroom counter gap, and a dedicated target/reticle icon for Find on page; adds complete Light/Dark/System appearance tokens with theme selection persisted independently for each HTTP(S) site origin.
 - **1.3.3** — Hardens intrinsic-dimension filtering with symmetric orientation boundaries and strict unknown-dimension handling for orientation/minimum-size filters; adds a dimension-availability explanation, adjustable responsive masonry density, source-element locating, contextual viewer information, native-size image viewing, and locally persisted user preferences for both userscript and Chromium distributions.
 - **1.3.2** — Retains JavaScript-assigned variable-height masonry and restores native GIF/animated-WebP source rendering. Removes GIF loop normalization so browser animation preferences govern playback; keeps grid animation opt-in and independent from Lightroom, and expands regression coverage for masonry ordering, filtering and native-source behaviour.

@@ -427,6 +427,11 @@ const GALLERY_SHADOW_TEMPLATE = `
     }
     .viewer-stage.is-zoomed { cursor: grab; }
     .viewer-stage.is-panning { cursor: grabbing; }
+    /* Let the native video player receive touch actions while it owns interaction. */
+    .viewer.is-native-player-owner,
+    .viewer.is-native-player-owner .viewer-stage,
+    .viewer.is-native-player-owner .viewer-video { touch-action: auto; }
+    .viewer.is-native-player-owner .viewer-nav { pointer-events: none; }
     .viewer-image {
       display: block;
       max-width: 100%;

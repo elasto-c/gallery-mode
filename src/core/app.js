@@ -1,6 +1,10 @@
 async function initViaGallery(adapter) {
     if (document.getElementById('via-gallery-host')) return;
 
+    // Construct the platform-backed WebP prober inside this application instance
+    // before the initial scan can schedule any asynchronous probes.
+    const webpProber = createWebpAnimationProber(adapter || {});
+
     let themeSiteOrigin = null;
     try {
         const pageURL = new URL(window.location.href);
@@ -117,23 +121,32 @@ async function initViaGallery(adapter) {
         if (state.hideSmall && isTinyRecord(record)) return;
 
         const targetURL = record.webpCandidateURL;
-        webpProber.probe(targetURL).then((isAnimated) => {
-            if (record.webpCandidateURL !== targetURL) return;
-            if (isAnimated) {
-                record.webpProbeStatus = 'animated';
-                record.isGif = true;
-                record.gifURL = targetURL;
-                record.gridGifSource = targetURL === record.src;
-                if (record.gridGifSource && !gifsShouldAnimateInGrid() && (viewportContains(record.element) || record.tileVisible)) {
-                    captureStaticGifPreview(record, record.element);
+        Promise.resolve()
+            .then(() => webpProber.probe(targetURL))
+            .then((isAnimated) => {
+                if (record.webpCandidateURL !== targetURL) return;
+                if (isAnimated) {
+                    record.webpProbeStatus = 'animated';
+                    record.isGif = true;
+                    record.gifURL = targetURL;
+                    record.gridGifSource = targetURL === record.src;
+                    if (record.gridGifSource && !gifsShouldAnimateInGrid() && (viewportContains(record.element) || record.tileVisible)) {
+                        captureStaticGifPreview(record, record.element);
+                    }
+                    updateLauncher();
+                    if (state.isOpen) renderCurrentView();
+                } else {
+                    record.webpProbeStatus = 'static';
+                    record.isGif = false;
                 }
-                updateLauncher();
-                if (state.isOpen) renderCurrentView();
-            } else {
+            })
+            .catch(() => {
+                // A failed probe must not interrupt the surrounding media scan.
+                // Keep the original WebP as a standard image unless classification succeeds.
+                if (record.webpCandidateURL !== targetURL) return;
                 record.webpProbeStatus = 'static';
                 record.isGif = false;
-            }
-        });
+            });
     }
 
     function scheduleDeferredWebpProbes() {
@@ -1221,27 +1234,46 @@ async function initViaGallery(adapter) {
         viewerStatus.textContent = `${labelType} ${position} of ${total}${caption ? `: ${caption}` : ''}`;
     }
 
+    function nativeVideoPlayerOwnsInteraction() {
+        return nativeVideoOwnsInteraction(currentViewerRecord(), viewerVideo, document);
+    }
+
     function updateViewerNavButtons() {
         const total = state.filteredRecords.length;
         const multiple = total > 1;
         const atStart = state.viewerIndex <= 0;
         const atEnd = state.viewerIndex >= total - 1;
+        const nativeOwns = nativeVideoPlayerOwnsInteraction();
         const active = shadow.activeElement;
+        const navigationAvailable = multiple && !nativeOwns;
 
-        viewerPrev.hidden = !multiple;
-        viewerNext.hidden = !multiple;
-        viewerPrev.disabled = !multiple || atStart;
-        viewerNext.disabled = !multiple || atEnd;
-        viewerPrev.tabIndex = state.controlsVisible && multiple && !atStart ? 0 : -1;
-        viewerNext.tabIndex = state.controlsVisible && multiple && !atEnd ? 0 : -1;
+        viewerPrev.hidden = !navigationAvailable;
+        viewerNext.hidden = !navigationAvailable;
+        viewerPrev.inert = nativeOwns;
+        viewerNext.inert = nativeOwns;
+        viewerPrev.setAttribute('aria-hidden', String(nativeOwns));
+        viewerNext.setAttribute('aria-hidden', String(nativeOwns));
+        viewerPrev.disabled = !navigationAvailable || atStart;
+        viewerNext.disabled = !navigationAvailable || atEnd;
+        viewerPrev.tabIndex = state.controlsVisible && navigationAvailable && !atStart ? 0 : -1;
+        viewerNext.tabIndex = state.controlsVisible && navigationAvailable && !atEnd ? 0 : -1;
 
-        if (active === viewerPrev && viewerPrev.disabled) {
+        if (nativeOwns && (active === viewerPrev || active === viewerNext)) {
+            focusElement(viewerVideo);
+        } else if (active === viewerPrev && viewerPrev.disabled) {
             if (!viewerNext.disabled && viewerNext.tabIndex === 0) focusElement(viewerNext);
             else if (state.controlsVisible) focusElement(viewerBack);
         } else if (active === viewerNext && viewerNext.disabled) {
             if (!viewerPrev.disabled && viewerPrev.tabIndex === 0) focusElement(viewerPrev);
             else if (state.controlsVisible) focusElement(viewerBack);
         }
+    }
+
+    function syncViewerInteractionOwnership() {
+        const nativeOwns = nativeVideoPlayerOwnsInteraction();
+        viewer.classList.toggle('is-native-player-owner', nativeOwns);
+        viewerStage.dataset.interactionOwner = nativeOwns ? 'native-video' : 'viewer';
+        updateViewerNavButtons();
     }
 
     function setViewerControls(visible) {
@@ -1331,6 +1363,13 @@ async function initViaGallery(adapter) {
         }
         state.viewerIndex = Math.max(0, Math.min(state.viewerIndex, records.length - 1));
         const record = records[state.viewerIndex];
+        // A gesture begun on the previous item must never mutate or navigate the next one.
+        state.gesture = null;
+        state.mousePan = null;
+        state.suppressNextClick = false;
+        window.clearTimeout(state.tapTimer);
+        state.tapTimer = 0;
+        viewerStage.classList.remove('is-panning');
         const isVideo = record.type === 'video';
         const viewerURL = record.isGif && record.gifURL ? record.gifURL : record.src;
         const loadToken = ++state.viewerLoadToken;
@@ -1402,6 +1441,7 @@ async function initViaGallery(adapter) {
         resetZoom();
         updateNativeSizeControl();
         announceViewerStatus();
+        syncViewerInteractionOwnership();
     }
 
     function navigateViewer(direction) {
@@ -1445,6 +1485,10 @@ async function initViaGallery(adapter) {
 
     function handleKeydown(event) {
         if (!state.isOpen) return;
+        // In the active-playing or fullscreen video state, leave keyboard input
+        // entirely to the browser's native player (including Escape and Tab).
+        if (state.isViewerOpen && nativeVideoPlayerOwnsInteraction()) return;
+
         if (event.key === 'Tab') {
             trapOverlayFocus(event);
             return;
@@ -1468,43 +1512,43 @@ async function initViaGallery(adapter) {
         if (!state.isViewerOpen) return;
 
         const target = event.target;
-        const isVideoFocused = target === viewerVideo;
         const record = currentViewerRecord();
-        const isImage = record && record.type === 'image';
+        if (!record) return;
+        const isImage = record.type === 'image';
         const isZoomedImage = isImage && state.zoom.scale > MIN_ZOOM_SCALE;
         const noModifiers = !event.ctrlKey && !event.metaKey && !event.altKey;
 
-        if (isZoomedImage && !isVideoFocused && noModifiers && (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+        // Left/Right always navigate the media collection when the viewer owns
+        // input. Up/Down retain their established zoomed-image panning behaviour.
+        if (isZoomedImage && noModifiers && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
             event.preventDefault();
-            if (event.key === 'ArrowLeft') state.zoom.x += KEYBOARD_PAN_STEP;
-            else if (event.key === 'ArrowRight') state.zoom.x -= KEYBOARD_PAN_STEP;
-            else if (event.key === 'ArrowUp') state.zoom.y += KEYBOARD_PAN_STEP;
-            else if (event.key === 'ArrowDown') state.zoom.y -= KEYBOARD_PAN_STEP;
+            if (event.key === 'ArrowUp') state.zoom.y += KEYBOARD_PAN_STEP;
+            else state.zoom.y -= KEYBOARD_PAN_STEP;
             applyZoom();
             return;
         }
 
-        if (!isVideoFocused && (event.key === 'ArrowRight' || event.key === 'PageDown')) {
+        if (noModifiers && (event.key === 'ArrowRight' || event.key === 'PageDown')) {
             event.preventDefault();
             navigateViewer(1);
             return;
         }
-        if (!isVideoFocused && (event.key === 'ArrowLeft' || event.key === 'PageUp')) {
+        if (noModifiers && (event.key === 'ArrowLeft' || event.key === 'PageUp')) {
             event.preventDefault();
             navigateViewer(-1);
             return;
         }
-        if (!isVideoFocused && event.key === 'Home') {
+        if (noModifiers && event.key === 'Home') {
             event.preventDefault();
             jumpViewerTo(0);
             return;
         }
-        if (!isVideoFocused && event.key === 'End') {
+        if (noModifiers && event.key === 'End') {
             event.preventDefault();
             jumpViewerTo(state.filteredRecords.length - 1);
             return;
         }
-        if (isImage && !isVideoFocused && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (isImage && noModifiers) {
             if (event.key === '+' || event.key === '=') {
                 event.preventDefault();
                 zoomAtPoint(state.zoom.scale + ZOOM_STEP, null, null, true);
@@ -1551,21 +1595,42 @@ async function initViaGallery(adapter) {
     function handleTouchStart(event) {
         if (!state.isViewerOpen) return;
         const activeRecord = currentViewerRecord();
-        const isVideoSurface = activeRecord && activeRecord.type === 'video' && event.target === viewerVideo;
+        if (!activeRecord) return;
+        if (activeRecord.type === 'video' && nativeVideoPlayerOwnsInteraction()) {
+            state.gesture = null;
+            return;
+        }
         state.lastTouchAt = Date.now();
 
-        if (isVideoSurface) {
+        if (activeRecord.type === 'video') {
+            // Video gestures are navigation-only while paused and not fullscreen.
+            // Never pinch/zoom a video, and leave the native control strip alone.
             if (event.touches.length !== 1) {
                 state.gesture = null;
+                if (event.touches.length > 1 && event.cancelable) event.preventDefault();
                 return;
             }
-            const rect = viewerVideo.getBoundingClientRect();
+            if (event.target === viewerVideo) {
+                const rect = viewerVideo.getBoundingClientRect();
+                const touch = event.touches[0];
+                const nativeControlsHeight = Math.min(104, Math.max(64, rect.height * 0.18));
+                if (touch.clientY >= rect.bottom - nativeControlsHeight) {
+                    state.gesture = null;
+                    return;
+                }
+            }
             const touch = event.touches[0];
-            const nativeControlsHeight = Math.min(104, Math.max(64, rect.height * 0.18));
-            if (touch.clientY >= rect.bottom - nativeControlsHeight) {
-                state.gesture = null;
-                return;
-            }
+            state.gesture = {
+                type: 'swipe',
+                startX: touch.clientX,
+                startY: touch.clientY,
+                lastX: touch.clientX,
+                lastY: touch.clientY,
+                startTime: Date.now(),
+                moved: false,
+                isVideo: true
+            };
+            return;
         }
 
         if (event.touches.length === 2) {
@@ -1591,7 +1656,7 @@ async function initViaGallery(adapter) {
                 lastY: event.touches[0].clientY,
                 startTime: Date.now(),
                 moved: false,
-                isVideo: Boolean(isVideoSurface),
+                isVideo: false,
                 startZoomX: state.zoom.x,
                 startZoomY: state.zoom.y
             };
@@ -1600,7 +1665,17 @@ async function initViaGallery(adapter) {
 
     function handleTouchMove(event) {
         if (!state.isViewerOpen || !state.gesture) return;
-        if (state.gesture.type === 'pinch' && event.touches.length >= 2) {
+        const activeRecord = currentViewerRecord();
+        if (!activeRecord) { state.gesture = null; return; }
+        if (activeRecord.type === 'video' && nativeVideoPlayerOwnsInteraction()) {
+            state.gesture = null;
+            return;
+        }
+        if (activeRecord.type === 'video' && state.gesture.type !== 'swipe') {
+            state.gesture = null;
+            return;
+        }
+        if (activeRecord.type === 'image' && state.gesture.type === 'pinch' && event.touches.length >= 2) {
             event.preventDefault();
             const gesture = state.gesture;
             const ratio = distanceBetween(event.touches) / Math.max(1, gesture.startDistance);
@@ -1611,7 +1686,7 @@ async function initViaGallery(adapter) {
             applyZoom();
             return;
         }
-        if (state.gesture.type === 'pan' && event.touches.length === 1) {
+        if (state.gesture.type === 'pan' && event.touches.length === 1 && activeRecord.type === 'image') {
             event.preventDefault();
             const touch = event.touches[0];
             const gesture = state.gesture;
@@ -1629,8 +1704,9 @@ async function initViaGallery(adapter) {
             const dy = touch.clientY - state.gesture.startY;
             const absX = Math.abs(dx);
             const absY = Math.abs(dy);
+            const videoSwipeThreshold = Math.max(46, Math.min(82, window.innerWidth * 0.13));
             const movedEnough = state.gesture.isVideo
-                ? Math.hypot(dx, dy) > 18 && (absX > absY * 1.2 || absY > absX * 1.2)
+                ? Math.hypot(dx, dy) > videoSwipeThreshold && (absX > absY * 1.15 || absY > absX * 1.1)
                 : absX + absY > 8;
             if (movedEnough) {
                 state.gesture.moved = true;
@@ -1645,9 +1721,15 @@ async function initViaGallery(adapter) {
 
     function handleTouchEnd(event) {
         if (!state.isViewerOpen || !state.gesture) return;
+        const activeRecord = currentViewerRecord();
+        if (!activeRecord) { state.gesture = null; return; }
+        if (activeRecord.type === 'video' && nativeVideoPlayerOwnsInteraction()) {
+            state.gesture = null;
+            return;
+        }
         const gesture = state.gesture;
         if (gesture.type === 'pinch') {
-            if (event.touches.length === 1) {
+            if (event.touches.length === 1 && activeRecord.type === 'image') {
                 state.gesture = {
                     type: state.zoom.scale > MIN_ZOOM_SCALE ? 'pan' : 'swipe',
                     startX: event.touches[0].clientX,
@@ -1656,7 +1738,7 @@ async function initViaGallery(adapter) {
                     startZoomY: state.zoom.y,
                     startTime: Date.now(),
                     moved: true,
-                    isVideo: currentViewerRecord()?.type === 'video'
+                    isVideo: false
                 };
             } else if (event.touches.length === 0) {
                 state.gesture = null;
@@ -1686,8 +1768,7 @@ async function initViaGallery(adapter) {
             closeViewer();
             return;
         }
-        const activeRecord = currentViewerRecord();
-        if (activeRecord && activeRecord.type === 'image' && !gesture.moved && elapsed < 320 && pointIsOnImage(endX, endY)) handleImageTap();
+        if (activeRecord.type === 'image' && !gesture.moved && elapsed < 320 && pointIsOnImage(endX, endY)) handleImageTap();
     }
 
     function pointIsOnImage(x, y) {
@@ -1715,12 +1796,21 @@ async function initViaGallery(adapter) {
     }
 
     function handleViewerWheel(event) {
-        if (!state.isViewerOpen) return;
+        if (!state.isViewerOpen || nativeVideoPlayerOwnsInteraction()) return;
         const record = currentViewerRecord();
-        if (!record || record.type !== 'image') return;
+        if (!record) return;
+
+        const inputKind = classifyViewerWheelInput(event);
+        if (!inputKind) return; // Preserve ordinary mouse-wheel and unrelated browser input.
         event.preventDefault();
-        const clampedDelta = Math.max(-120, Math.min(120, event.deltaY));
-        const factor = Math.exp(-clampedDelta * 0.0028);
+
+        // Paused inline video remains viewer-navigable, but it is never zoomed.
+        // Consume only recognised touchpad gestures so they do not zoom the page.
+        if (record.type !== 'image') return;
+
+        const delta = Math.max(-120, Math.min(120, event.deltaY));
+        const sensitivity = inputKind === 'pinch' ? 0.0028 : 0.006;
+        const factor = Math.exp(-delta * sensitivity);
         zoomAtPoint(state.zoom.scale * factor, event.clientX, event.clientY, false);
     }
 
@@ -1767,13 +1857,25 @@ async function initViaGallery(adapter) {
     gridTab.addEventListener('click', () => setActiveTab('grid'));
     detailsTab.addEventListener('click', () => setActiveTab('details'));
     viewerBack.addEventListener('click', closeViewer);
-    viewerPrev.addEventListener('click', () => navigateViewer(-1));
-    viewerNext.addEventListener('click', () => navigateViewer(1));
+    viewerPrev.addEventListener('click', () => { if (!nativeVideoPlayerOwnsInteraction()) navigateViewer(-1); });
+    viewerNext.addEventListener('click', () => { if (!nativeVideoPlayerOwnsInteraction()) navigateViewer(1); });
     viewerDownload.addEventListener('click', downloadCurrentMedia);
     viewerLocate.addEventListener('click', locateCurrentMedia);
     viewerInfoToggle.addEventListener('click', () => setViewerInfoOpen(!state.viewerInfoOpen));
     viewerInfoClose.addEventListener('click', () => { setViewerInfoOpen(false); focusElement(viewerInfoToggle); });
     viewerNativeSize.addEventListener('click', toggleNativeSize);
+
+    const videoOwnershipEvents = [
+        'play', 'playing', 'pause', 'ended', 'emptied', 'loadedmetadata',
+        'webkitbeginfullscreen', 'webkitendfullscreen', 'webkitpresentationmodechanged'
+    ];
+    videoOwnershipEvents.forEach((eventName) => {
+        viewerVideo.addEventListener(eventName, syncViewerInteractionOwnership);
+    });
+    document.addEventListener('fullscreenchange', syncViewerInteractionOwnership);
+    document.addEventListener('webkitfullscreenchange', syncViewerInteractionOwnership);
+    shadow.addEventListener('fullscreenchange', syncViewerInteractionOwnership);
+    shadow.addEventListener('webkitfullscreenchange', syncViewerInteractionOwnership);
 
     viewerStage.addEventListener('touchstart', handleTouchStart, { passive: false });
     viewerStage.addEventListener('touchmove', handleTouchMove, { passive: false });

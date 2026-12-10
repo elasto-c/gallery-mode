@@ -59,7 +59,11 @@ function createWebpAnimationProber(adapter) {
             const controller = typeof AbortController === 'function' ? new AbortController() : null;
             inFlightControllers.set(task.url, controller);
 
-            adapter.fetchHeaderBytes(task.url, WEBP_HEADER_MIN_BYTES, controller)
+            Promise.resolve()
+                .then(() => {
+                    if (!adapter || typeof adapter.fetchHeaderBytes !== 'function') return null;
+                    return adapter.fetchHeaderBytes(task.url, WEBP_HEADER_MIN_BYTES, controller);
+                })
                 .then((bytes) => {
                     const animated = Boolean(bytes && hasAnimatedWebpHeader(bytes));
                     task.settled = true;
