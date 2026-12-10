@@ -11,7 +11,6 @@ const version = pkg.version || '1.3.0';
 const coreFiles = [
     'src/core/constants.js',
     'src/core/state.js',
-    'src/core/gif-loop.js',
     'src/core/webp-prober.js',
     'src/core/discovery.js',
     'src/core/grid.js',
@@ -173,6 +172,37 @@ function validateBuild() {
             }
         }
     }
+
+    const obsoleteGifNormalization = [
+        /createGifLoopNormalizer/,
+        /fetchGifHeaderBytes/,
+        /fetchGifBytes/,
+        /via-gallery:gif-(?:cancel|header|bytes)/,
+        /viaGalleryLoopSource/,
+        /GIF_LOOP_/,
+        /gif-loop\.js/
+    ];
+    const generatedCode = new Map();
+    for (const [label, filePath] of [
+        ['userscript', userscriptPath],
+        ['Chromium content', contentPath],
+        ['Chromium service worker', swPath]
+    ]) {
+        if (!fs.existsSync(filePath)) continue;
+        const code = fs.readFileSync(filePath, 'utf8');
+        generatedCode.set(label, code);
+        for (const pattern of obsoleteGifNormalization) {
+            if (pattern.test(code)) errors.push(`${label} bundle retains obsolete GIF normalization code (${pattern})`);
+        }
+    }
+
+    const userscriptCode = generatedCode.get('userscript') || '';
+    const chromiumContentCode = generatedCode.get('Chromium content') || '';
+    const serviceWorkerCode = generatedCode.get('Chromium service worker') || '';
+    if (!userscriptCode.includes('fetchHeaderBytes(')) errors.push('Userscript bundle is missing WebP header probing');
+    if (!chromiumContentCode.includes('via-gallery:webp-header')) errors.push('Chromium content bundle is missing WebP probe messaging');
+    if (!serviceWorkerCode.includes('via-gallery:webp-header')) errors.push('Chromium service worker is missing WebP header inspection');
+    if (!serviceWorkerCode.includes('chrome.downloads.download')) errors.push('Chromium service worker is missing Downloads API integration');
 
     if (errors.length > 0) {
         console.error('Build validation failed:\n - ' + errors.join('\n - '));

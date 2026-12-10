@@ -47,7 +47,7 @@ Available npm scripts:
 - `npm run build:userscript` — builds only `dist/via-gallery.user.js`.
 - `npm run build:chromium` — builds only `dist/chromium/`.
 - `npm run validate` — validates the generated userscript, extension manifest, icons, and bundle boundaries.
-- `npm test` — runs dependency-free regression checks for GIF loop normalization and row-major masonry assignment.
+- `npm test` — runs dependency-free regression checks for native GIF playback policy, modulo masonry assignment, filtering, document ordering and WebP/download integration.
 
 ## Repository layout
 
@@ -67,7 +67,6 @@ via-gallery/
 │   ├── core/
 │   │   ├── constants.js
 │   │   ├── state.js
-│   │   ├── gif-loop.js
 │   │   ├── webp-prober.js
 │   │   ├── discovery.js
 │   │   ├── grid.js
@@ -84,11 +83,7 @@ via-gallery/
 │       ├── manifest.template.json
 │       └── service-worker.js
 ├── tests/
-│   ├── regression.test.mjs
-│   └── fixtures/
-│       ├── gif-loop-infinite.gif
-│       ├── gif-loop-finite.gif
-│       └── gif-no-loop-extension.gif
+│   └── regression.test.mjs
 └── dist/
     ├── via-gallery.user.js
     └── chromium/
@@ -107,7 +102,7 @@ via-gallery/
 The Chromium Manifest V3 extension requests only the permissions required to match Via Gallery's existing capabilities:
 
 - **`downloads`:** Initiates direct media downloads through Chrome's Downloads API while preserving original file extensions (`.webp`, `.gif`, `.mp4`, `.jpg`, `.png`, etc.), falling back to page-level links for `blob:` and `data:` sources.
-- **`*://*/*` host access:** Allows the content script to discover media on arbitrary HTTP(S) webpages and lets the background service worker inspect cross-origin `.webp` headers and retrieve GIF data when needed to normalize finite or missing loop metadata. GIF inspection is bounded to an 8 MiB response; larger or inaccessible files fall back to their original browser-native source.
+- **`*://*/*` host access:** Allows the content script to discover media on arbitrary HTTP(S) webpages and lets the background service worker inspect cross-origin `.webp` headers. GIF playback uses the original media URL and does not require a separate fetch permission or metadata inspection path.
 
 ## Features
 
@@ -122,7 +117,7 @@ The Chromium Manifest V3 extension requests only the permissions required to mat
 
 - **Two-tab layout:** Equal-width Gallery and Details tabs in an isolated Shadow DOM overlay.
 - **Responsive masonry grid:** JavaScript distributes filtered media into independent column stacks using the item index modulo the active column count. This preserves row-major discovery assignment across columns while each column independently stacks variable-height, naturally proportioned media. The column count is recalculated at the mobile/desktop breakpoint.
-- **Independent animated-media playback:** Open **Details → Playback → Play GIFs in grid** to enable grid animation. It remains off by default, with static canvas previews otherwise. Lightroom always plays animated media independently of this setting. For `.gif` sources, finite loop counts are changed to infinite and missing loop extensions are added in an in-memory Blob URL; already-infinite GIFs continue using their original URL. Normalization is bounded to 8 MiB and gracefully falls back to the original URL when inspection is unavailable or the file is too large.
+- **Independent animated-media playback:** Open **Details → Playback → Play GIFs in grid** to enable grid animation. It remains off by default, with static canvas previews or the existing placeholder fallback otherwise. Lightroom displays the original animated source independently of this setting. The browser's own animation preference determines whether GIF and animated WebP media loop or play once.
 - **Collection filters & metadata:** Filter by media type (All, Images, Videos), orientation (All, Landscape, Portrait, Square), minimum width/height, tiny media (`< 96 × 96 px`), and duplicate URLs, alongside page Open Graph / HTML metadata.
 
 ### Lightroom viewer
@@ -142,6 +137,10 @@ The Chromium Manifest V3 extension requests only the permissions required to mat
 - **Actions & HUD:** `D` to download the current item; `H` (or `Space` / `Enter` on the media stage) to show or hide viewer controls without losing focus.
 - **Assistive technology support:** Modal focus trapping, high-contrast `:focus-visible` outlines across light and dark surfaces, `aria-keyshortcuts` metadata, and polite `aria-live` status announcements for item changes and zoom levels.
 
+#### Masonry reading and focus order
+
+The masonry layout uses independent column containers. As a result, keyboard Tab navigation and the DOM reading sequence traverse items column by column, which can differ from the visual row-major position sequence. Each tile's accessible name includes its position in the filtered collection. A reliable cross-browser correction that preserves the existing masonry layout has not been established; this limitation is documented rather than addressed with positive `tabindex` values or fragile ARIA relationships.
+
 #### Video playback
 
 - Reuses the Lightroom viewer shell, navigation controls, mixed-media counter, and download button.
@@ -149,7 +148,8 @@ The Chromium Manifest V3 extension requests only the permissions required to mat
 
 ## Version history
 
-- **1.3.1** — Reworks the gallery into JavaScript-assigned masonry columns to preserve row-major discovery assignment and natural variable-height stacks; normalizes finite or missing GIF loop metadata for continuous playback in the grid and Lightroom, with separate playback policies and adapter-backed, size-limited GIF inspection.
+- **1.3.2** — Retains JavaScript-assigned variable-height masonry and restores native GIF/animated-WebP source rendering. Removes GIF loop normalization so browser animation preferences govern playback; keeps grid animation opt-in and independent from Lightroom, and expands regression coverage for masonry ordering, filtering and native-source behaviour.
+- **1.3.1** — Introduces JavaScript-assigned masonry columns with modulo-based distribution, natural variable-height stacks and responsive column reassignment; adds GIF loop normalization (subsequently removed in 1.3.2).
 - **1.3.0** — Dual-distribution release adding a Chromium Manifest V3 browser extension alongside the existing userscript, sharing the gallery core through separate platform adapters and entry points, with a toolbar toggle, service-worker WebP inspection, and `chrome.downloads` integration.
 - **1.2.2** — Desktop and keyboard Lightroom accessibility: edge Previous/Next pointer controls, cursor-anchored mouse wheel zoom, double-click zoom toggle, click-and-drag panning, keyboard shortcuts (`Home`/`End`, `PageUp`/`PageDown`, `+`/`-`/`0`, zoomed arrow panning, `D`, `H`), high-contrast `:focus-visible` focus rings, focus preservation on close, and polite `aria-live` viewer announcements.
 - **1.2.1** — Animated `.webp` classification via 21-byte RIFF `VP8X` header inspection, strict `.gif` / animated `.webp` GIF rules, `.webp` download filename preservation, and modular `src/` + `build.mjs` build pipeline.

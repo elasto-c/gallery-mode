@@ -1,5 +1,4 @@
 let chromiumProbeCounter = 0;
-let chromiumGifRequestCounter = 0;
 
 function sendExtensionMessage(payload) {
     if (typeof chrome === 'undefined' || !chrome.runtime || typeof chrome.runtime.sendMessage !== 'function') {
@@ -78,156 +77,6 @@ function fetchBytesViaExtension(url, minBytes = WEBP_HEADER_MIN_BYTES, externalC
     });
 }
 
-
-function decodeBase64GifBytes(value) {
-    if (typeof value !== 'string' || value.length === 0) return null;
-    try {
-        const binary = atob(value);
-        const bytes = new Uint8Array(binary.length);
-        for (let index = 0; index < binary.length; index += 1) {
-            bytes[index] = binary.charCodeAt(index);
-        }
-        return bytes;
-    } catch (_) {
-        return null;
-    }
-}
-
-
-async function readLocalGifResponseBytes(response, maxBytes, prefixOnly = false) {
-    if (!response || !response.ok) return null;
-    const declaredLength = Number(response.headers?.get?.('content-length') || 0);
-    if (!prefixOnly && declaredLength > maxBytes) return null;
-
-    if (!response.body || typeof response.body.getReader !== 'function') {
-        const buffer = await response.arrayBuffer();
-        if (!prefixOnly && buffer.byteLength > maxBytes) return null;
-        return new Uint8Array(buffer, 0, prefixOnly ? Math.min(buffer.byteLength, maxBytes) : buffer.byteLength);
-    }
-
-    const reader = response.body.getReader();
-    const chunks = [];
-    let total = 0;
-    let exceeded = false;
-    try {
-        while (prefixOnly ? total < maxBytes : true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (!value) continue;
-            if (!prefixOnly && total + value.byteLength > maxBytes) {
-                exceeded = true;
-                break;
-            }
-            const chunk = prefixOnly ? value.subarray(0, Math.min(value.byteLength, maxBytes - total)) : value;
-            chunks.push(chunk);
-            total += chunk.byteLength;
-        }
-    } finally {
-        if (prefixOnly || exceeded) {
-            try { await reader.cancel(); } catch (_) { /* Ignore stream cancellation errors. */ }
-        }
-        try { reader.releaseLock(); } catch (_) { /* Ignore stream cleanup errors. */ }
-    }
-    if (exceeded) return null;
-
-    const bytes = new Uint8Array(total);
-    let offset = 0;
-    chunks.forEach((chunk) => { bytes.set(chunk, offset); offset += chunk.byteLength; });
-    return bytes;
-}
-
-
-function fetchGifHeaderBytesViaExtension(url, maxBytes, externalController = null) {
-    if (/^(data:|blob:)/i.test(url)) {
-        return fetch(url).then((response) => readLocalGifResponseBytes(response, maxBytes, true)).catch(() => null);
-    }
-    if (typeof url !== 'string' || !/^https?:\/\//i.test(url) || externalController?.signal?.aborted) return Promise.resolve(null);
-    const requestId = `via-gif-head-${Date.now()}-${++chromiumGifRequestCounter}-${Math.random().toString(36).slice(2, 7)}`;
-    const safeMaxBytes = Math.max(1024, Math.min(64 * 1024, Math.floor(Number(maxBytes) || 64 * 1024)));
-
-    return new Promise((resolve) => {
-        let settled = false;
-        let onExternalAbort = null;
-        let timer = 0;
-        const finish = (bytes) => {
-            if (settled) return;
-            settled = true;
-            window.clearTimeout(timer);
-            if (externalController?.signal && onExternalAbort) externalController.signal.removeEventListener('abort', onExternalAbort);
-            resolve(bytes);
-        };
-        if (externalController?.signal) {
-            onExternalAbort = () => {
-                sendExtensionMessage({ type: 'via-gallery:gif-cancel', requestId }).catch(() => {});
-                finish(null);
-            };
-            externalController.signal.addEventListener('abort', onExternalAbort, { once: true });
-        }
-        timer = window.setTimeout(() => {
-            sendExtensionMessage({ type: 'via-gallery:gif-cancel', requestId }).catch(() => {});
-            finish(null);
-        }, 10000);
-        sendExtensionMessage({ type: 'via-gallery:gif-header', requestId, url, maxBytes: safeMaxBytes })
-            .then((response) => finish(response?.ok ? decodeBase64GifBytes(response.base64) : null))
-            .catch(() => finish(null));
-    });
-}
-
-function fetchGifBytesViaExtension(url, maxBytes, externalController = null) {
-    if (/^(data:|blob:)/i.test(url)) {
-        return fetch(url).then((response) => readLocalGifResponseBytes(response, maxBytes, false)).catch(() => null);
-    }
-    if (typeof url !== 'string' || !/^https?:\/\//i.test(url) || externalController?.signal?.aborted) {
-        return Promise.resolve(null);
-    }
-
-    const requestId = `via-gif-${Date.now()}-${++chromiumGifRequestCounter}-${Math.random().toString(36).slice(2, 7)}`;
-    const safeMaxBytes = Math.max(1024, Math.min(8 * 1024 * 1024, Math.floor(Number(maxBytes) || 8 * 1024 * 1024)));
-
-    return new Promise((resolve) => {
-        let settled = false;
-        let onExternalAbort = null;
-        let timer = 0;
-        const finish = (bytes) => {
-            if (settled) return;
-            settled = true;
-            window.clearTimeout(timer);
-            if (externalController?.signal && onExternalAbort) {
-                externalController.signal.removeEventListener('abort', onExternalAbort);
-            }
-            resolve(bytes);
-        };
-
-        if (externalController?.signal) {
-            onExternalAbort = () => {
-                sendExtensionMessage({ type: 'via-gallery:gif-cancel', requestId }).catch(() => {});
-                finish(null);
-            };
-            externalController.signal.addEventListener('abort', onExternalAbort, { once: true });
-        }
-
-        timer = window.setTimeout(() => {
-            sendExtensionMessage({ type: 'via-gallery:gif-cancel', requestId }).catch(() => {});
-            finish(null);
-        }, 30000);
-
-        sendExtensionMessage({
-            type: 'via-gallery:gif-bytes',
-            requestId,
-            url,
-            maxBytes: safeMaxBytes
-        })
-            .then((response) => {
-                if (!response || !response.ok) {
-                    finish(null);
-                    return;
-                }
-                finish(decodeBase64GifBytes(response.base64));
-            })
-            .catch(() => finish(null));
-    });
-}
-
 function createChromiumAdapter() {
     return {
         target: 'chromium',
@@ -278,12 +127,6 @@ function createChromiumAdapter() {
         },
         fetchHeaderBytes(url, minBytes = WEBP_HEADER_MIN_BYTES, controller = null) {
             return fetchBytesViaExtension(url, minBytes, controller);
-        },
-        fetchGifHeaderBytes(url, maxBytes, controller = null) {
-            return fetchGifHeaderBytesViaExtension(url, maxBytes, controller);
-        },
-        fetchGifBytes(url, maxBytes, controller = null) {
-            return fetchGifBytesViaExtension(url, maxBytes, controller);
         }
     };
 }

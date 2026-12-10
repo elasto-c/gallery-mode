@@ -489,7 +489,7 @@ const GALLERY_SHADOW_TEMPLATE = `
         <h2 class="section-title">Playback</h2>
         <div class="filter-card">
           <label class="check-row"><input id="playGifsInGrid" type="checkbox"><span>Play GIFs in grid</span></label>
-          <p class="help-text">GIF and animated WebP previews stay still until enabled. They always animate when opened.</p>
+          <p class="help-text">GIF and animated WebP previews stay still until enabled. In Lightroom, animation follows your browser’s settings.</p>
         </div>
       </div>
       <div class="section">

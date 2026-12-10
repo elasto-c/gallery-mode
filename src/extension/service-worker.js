@@ -6,9 +6,6 @@ const MAX_URL_LENGTH = 8192;
 const MAX_FILENAME_LENGTH = 180;
 
 const inFlightWebpProbes = new Map();
-const inFlightGifFetches = new Map();
-const GIF_FETCH_TIMEOUT_MS = 25000;
-const GIF_MAX_BYTES = 8 * 1024 * 1024;
 
 function isTrustedContentSender(sender) {
     if (!sender || !sender.tab) return false;
@@ -107,144 +104,6 @@ async function inspectWebpHeaderBytes(requestId, rawUrl, rawMinBytes) {
 }
 
 
-async function readGifResponseBytes(response, maxBytes, controller) {
-    if (!response || !response.ok) throw new Error(`HTTP ${response ? response.status : 'unknown'}`);
-    const declaredLength = Number(response.headers?.get?.('content-length') || 0);
-    if (declaredLength > maxBytes) {
-        try { controller.abort(); } catch (_) { /* Ignore cancellation errors. */ }
-        throw new Error('GIF exceeds size limit');
-    }
-
-    if (!response.body || typeof response.body.getReader !== 'function') {
-        const buffer = await response.arrayBuffer();
-        if (buffer.byteLength > maxBytes) throw new Error('GIF exceeds size limit');
-        return new Uint8Array(buffer);
-    }
-
-    const reader = response.body.getReader();
-    const chunks = [];
-    let total = 0;
-    try {
-        while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (!value) continue;
-            total += value.byteLength;
-            if (total > maxBytes) {
-                try { await reader.cancel(); } catch (_) { /* Ignore cancellation errors. */ }
-                try { controller.abort(); } catch (_) { /* Ignore abort errors. */ }
-                throw new Error('GIF exceeds size limit');
-            }
-            chunks.push(value);
-        }
-    } finally {
-        try { reader.releaseLock(); } catch (_) { /* Ignore stream cleanup errors. */ }
-    }
-
-    const bytes = new Uint8Array(total);
-    let offset = 0;
-    chunks.forEach((chunk) => {
-        bytes.set(chunk, offset);
-        offset += chunk.byteLength;
-    });
-    return bytes;
-}
-
-function encodeBase64Bytes(bytes) {
-    let binary = '';
-    const chunkSize = 0x8000;
-    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-        const chunk = bytes.subarray(offset, Math.min(bytes.length, offset + chunkSize));
-        binary += String.fromCharCode(...chunk);
-    }
-    return btoa(binary);
-}
-
-
-async function readGifHeaderResponseBytes(response, maxBytes, controller) {
-    if (!response || (!response.ok && response.status !== 206)) throw new Error(`HTTP ${response ? response.status : 'unknown'}`);
-    if (!response.body || typeof response.body.getReader !== 'function') {
-        const buffer = await response.arrayBuffer();
-        return new Uint8Array(buffer, 0, Math.min(buffer.byteLength, maxBytes));
-    }
-    const reader = response.body.getReader();
-    const chunks = [];
-    let total = 0;
-    try {
-        while (total < maxBytes) {
-            const { done, value } = await reader.read();
-            if (done || !value) break;
-            const chunk = value.subarray(0, Math.min(value.byteLength, maxBytes - total));
-            chunks.push(chunk);
-            total += chunk.byteLength;
-        }
-    } finally {
-        try { await reader.cancel(); } catch (_) { /* Ignore stream cancel errors. */ }
-        try { reader.releaseLock(); } catch (_) { /* Ignore stream cleanup errors. */ }
-    }
-    const bytes = new Uint8Array(total);
-    let offset = 0;
-    chunks.forEach((chunk) => { bytes.set(chunk, offset); offset += chunk.byteLength; });
-    return bytes;
-}
-
-async function fetchGifHeaderBytes(requestId, rawUrl, rawMaxBytes) {
-    const url = parseHttpUrl(rawUrl);
-    if (!url) return { ok: false, error: 'Invalid URL' };
-    const maxBytes = Math.max(1024, Math.min(64 * 1024, Math.floor(Number(rawMaxBytes) || 64 * 1024)));
-    const controller = new AbortController();
-    inFlightGifFetches.set(requestId, controller);
-    const timer = setTimeout(() => {
-        try { controller.abort(); } catch (_) { /* Ignore timeout errors. */ }
-    }, 9000);
-    try {
-        const response = await fetch(url, {
-            method: 'GET',
-            headers: { Range: `bytes=0-${maxBytes - 1}` },
-            credentials: 'omit',
-            cache: 'force-cache',
-            signal: controller.signal
-        });
-        const bytes = await readGifHeaderResponseBytes(response, maxBytes, controller);
-        return bytes.length ? { ok: true, base64: encodeBase64Bytes(bytes) } : { ok: false, error: 'Empty GIF header' };
-    } catch (_) {
-        return { ok: false, error: 'GIF header could not be inspected' };
-    } finally {
-        clearTimeout(timer);
-        if (inFlightGifFetches.get(requestId) === controller) inFlightGifFetches.delete(requestId);
-    }
-}
-
-async function fetchGifBytes(requestId, rawUrl, rawMaxBytes) {
-    const url = parseHttpUrl(rawUrl);
-    if (!url) return { ok: false, error: 'Invalid URL' };
-    const maxBytes = Math.max(1024, Math.min(GIF_MAX_BYTES, Math.floor(Number(rawMaxBytes) || GIF_MAX_BYTES)));
-    const controller = new AbortController();
-    inFlightGifFetches.set(requestId, controller);
-    const timer = setTimeout(() => {
-        try { controller.abort(); } catch (_) { /* Ignore timeout errors. */ }
-    }, GIF_FETCH_TIMEOUT_MS);
-
-    try {
-        const response = await fetch(url, {
-            method: 'GET',
-            credentials: 'omit',
-            cache: 'force-cache',
-            signal: controller.signal
-        });
-        const bytes = await readGifResponseBytes(response, maxBytes, controller);
-        if (!bytes.length) return { ok: false, error: 'Empty GIF response' };
-        return { ok: true, base64: encodeBase64Bytes(bytes) };
-    } catch (_) {
-        return { ok: false, error: 'GIF could not be inspected' };
-    } finally {
-        clearTimeout(timer);
-        if (inFlightGifFetches.get(requestId) === controller) {
-            inFlightGifFetches.delete(requestId);
-        }
-    }
-}
-
 function startExtensionDownload(rawUrl, rawFilename) {
     const url = parseHttpUrl(rawUrl);
     if (!url) {
@@ -298,40 +157,6 @@ chrome.action.onClicked.addListener((tab) => {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!message || typeof message.type !== 'string') return false;
     if (!isTrustedContentSender(sender)) return false;
-
-    if (message.type === 'via-gallery:gif-cancel') {
-        if (typeof message.requestId === 'string' && message.requestId.length > 0 && message.requestId.length <= 128) {
-            const controller = inFlightGifFetches.get(message.requestId);
-            if (controller) {
-                inFlightGifFetches.delete(message.requestId);
-                try { controller.abort(); } catch (_) { /* Ignore abort errors. */ }
-            }
-        }
-        sendResponse({ ok: true });
-        return false;
-    }
-
-    if (message.type === 'via-gallery:gif-header') {
-        if (typeof message.requestId !== 'string' || message.requestId.length === 0 || message.requestId.length > 128) {
-            sendResponse({ ok: false, error: 'Invalid requestId' });
-            return false;
-        }
-        fetchGifHeaderBytes(message.requestId, message.url, message.maxBytes)
-            .then((result) => sendResponse(result))
-            .catch(() => sendResponse({ ok: false, error: 'GIF header inspection failed' }));
-        return true;
-    }
-
-    if (message.type === 'via-gallery:gif-bytes') {
-        if (typeof message.requestId !== 'string' || message.requestId.length === 0 || message.requestId.length > 128) {
-            sendResponse({ ok: false, error: 'Invalid requestId' });
-            return false;
-        }
-        fetchGifBytes(message.requestId, message.url, message.maxBytes)
-            .then((result) => sendResponse(result))
-            .catch(() => sendResponse({ ok: false, error: 'GIF inspection failed' }));
-        return true;
-    }
 
     if (message.type === 'via-gallery:webp-cancel') {
         if (typeof message.requestId === 'string' && message.requestId.length > 0 && message.requestId.length <= 128) {
