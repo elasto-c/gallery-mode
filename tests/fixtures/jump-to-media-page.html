@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Gallery Mode source locating fixture</title></head>
+<body>
+  <a id="media-anchor" href="https://fixture.test/original.jpg"><img id="media-source" src="https://fixture.test/thumbnail.jpg" alt="Source media"></a>
+  <article id="clickable-card" role="link" tabindex="0" onclick="this.dataset.activated = 'yes'">
+    <video id="video-source" controls><source src="https://fixture.test/clip.mp4" type="video/mp4"></video>
+  </article>
+  <div id="dynamic-slot"></div>
+  <script>
+    document.getElementById('media-anchor').addEventListener('click', (event) => {
+      event.preventDefault();
+      document.body.dataset.anchorClicked = 'yes';
+    });
+    window.replaceDynamicMedia = () => {
+      const slot = document.getElementById('dynamic-slot');
+      slot.replaceChildren(Object.assign(document.createElement('img'), { src: 'https://fixture.test/replaced.jpg' }));
+    };
+  </script>
+</body>
+</html>

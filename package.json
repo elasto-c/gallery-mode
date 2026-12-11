@@ -1,7 +1,8 @@
 {
   "name": "gallery-mode",
-  "version": "1.3.6",
+  "version": "1.3.7",
   "private": true,
+  "license": "MIT",
   "description": "Browse images and videos from any webpage in a clean, immersive gallery.",
   "scripts": {
     "build": "node build.mjs",

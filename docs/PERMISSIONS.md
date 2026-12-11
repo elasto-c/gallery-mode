@@ -1,6 +1,6 @@
 # Permissions and userscript grants
 
-This document records the permissions declared by the v1.3.6 source project and why they are used.
+This document records the permissions declared by the v1.3.7 source project and why they are used.
 
 ## Chromium Manifest V3
 
@@ -12,7 +12,7 @@ This document records the permissions declared by the v1.3.6 source project and 
 | `storage` | Stores the allow-listed user preferences and per-origin theme values through `chrome.storage.local`. |
 | `*://*/*` host permissions | Injects the content script on arbitrary HTTP(S) webpages and permits service-worker requests for cross-origin WebP header inspection. |
 
-The extension uses a static content script in the isolated world at `document_end`. Its service worker handles the toolbar action, extension messages, WebP header requests and downloads. The service worker validates message types and relevant payloads before privileged work.
+The extension uses a static content script in the isolated world at `document_end`. The toolbar action opens a packaged popup; that popup queries the active tab and sends narrowly defined controls to the content script. This does not add the `tabs` permission: the popup only needs the active tab identifier, while broad HTTP(S) host access already authorises its content-script interaction. The service worker handles validated extension messages, WebP header requests and downloads. The service worker validates message types and relevant payloads before privileged work.
 
 No separate `tabs`, `scripting`, `activeTab`, `unlimitedStorage` or optional-host permissions are declared in the current manifest.
 

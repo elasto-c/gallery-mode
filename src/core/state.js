@@ -15,6 +15,15 @@ function siteThemeStorageKey(origin) {
         return null;
     }
 }
+function normalizeLauncherPosition(value) {
+    const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+    const edges = new Set(['top', 'right', 'bottom', 'left']);
+    const edge = edges.has(source.edge) ? source.edge : 'bottom';
+    const number = Number(source.offset);
+    const offset = Number.isFinite(number) ? Math.max(0, Math.min(1, number)) : 1;
+    return { edge, offset: Math.round(offset * 1000) / 1000 };
+}
+
 const DEFAULT_PREFERENCES = Object.freeze({
     playGifsInGrid: false,
     hideSmall: true,
@@ -23,7 +32,9 @@ const DEFAULT_PREFERENCES = Object.freeze({
     mediaType: 'all',
     orientation: 'all',
     minWidth: 0,
-    minHeight: 0
+    minHeight: 0,
+    launcherVisible: true,
+    launcherPosition: Object.freeze({ edge: 'bottom', offset: 1 })
 });
 
 function normalizePreferences(value) {
@@ -45,7 +56,9 @@ function normalizePreferences(value) {
         mediaType: validMediaTypes.has(source.mediaType) ? source.mediaType : DEFAULT_PREFERENCES.mediaType,
         orientation: validOrientations.has(source.orientation) ? source.orientation : DEFAULT_PREFERENCES.orientation,
         minWidth: normalizeRange(source.minWidth),
-        minHeight: normalizeRange(source.minHeight)
+        minHeight: normalizeRange(source.minHeight),
+        launcherVisible: typeof source.launcherVisible === 'boolean' ? source.launcherVisible : DEFAULT_PREFERENCES.launcherVisible,
+        launcherPosition: normalizeLauncherPosition(source.launcherPosition)
     };
 }
 
@@ -94,5 +107,8 @@ const state = {
     viewerReturnFocusElement: null,
     viewerLoadToken: 0,
     pageSuspended: false,
-    fallbackGifRefreshScheduled: false
+    fallbackGifRefreshScheduled: false,
+    launcherVisible: DEFAULT_PREFERENCES.launcherVisible,
+    launcherPosition: { ...DEFAULT_PREFERENCES.launcherPosition },
+    scanComplete: false
 };

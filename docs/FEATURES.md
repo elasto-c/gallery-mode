@@ -1,6 +1,6 @@
 # Feature behaviour and limitations
 
-This document describes the behaviour of Gallery Mode 1.3.6. The README provides a shorter product overview.
+This document describes the behaviour of Gallery Mode 1.3.7. The README provides a shorter product overview.
 
 ## Discovery and media types
 
@@ -45,6 +45,10 @@ Gallery Mode remembers validated grid playback, filter and masonry-density prefe
 - The independent masonry columns yield a column-first DOM and keyboard reading sequence that may differ from the visual row-major assignment. No sufficiently robust correction preserving the current masonry layout has been established.
 - Browsers do not consistently identify physical wheel hardware. Trackpad gesture recognition therefore uses conservative event characteristics and may not distinguish every high-resolution mouse wheel from a touchpad.
 - Browser-restricted pages may prevent content-script or userscript execution.
+
+## In-page launcher and extension popup
+
+The in-page launcher can be dragged around the viewport perimeter. It settles against the nearest edge and stores an edge-relative position with a normalised offset, so it remains sensible after viewport resizing. Its visibility is remembered as a preference. The Chromium toolbar popup controls launch/exit, launcher visibility and eight preset positions, reports custom dragged positions as Custom, and displays a live duplicate-adjusted summary of supported media on the active page. The fixed Grid/Details close button is independent of the launcher position. See [the popup guide](POPUP.md).
 
 ## Details and page information
 

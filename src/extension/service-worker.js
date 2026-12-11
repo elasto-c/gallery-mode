@@ -140,20 +140,6 @@ function startExtensionDownload(rawUrl, rawFilename) {
     });
 }
 
-chrome.action.onClicked.addListener((tab) => {
-    if (!tab || typeof tab.id !== 'number' || tab.id < 0) return;
-    const tabUrl = typeof tab.url === 'string' ? tab.url : '';
-    if (tabUrl && !/^https?:\/\//i.test(tabUrl)) return;
-
-    try {
-        chrome.tabs.sendMessage(tab.id, { type: 'via-gallery:toggle' }, () => {
-            void chrome.runtime?.lastError;
-        });
-    } catch (_) {
-        /* Restricted pages or tabs without the content script fail gracefully. */
-    }
-});
-
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!message || typeof message.type !== 'string') return false;
     if (!isTrustedContentSender(sender)) return false;

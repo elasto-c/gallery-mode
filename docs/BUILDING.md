@@ -24,7 +24,7 @@ npm test
 
 `package.json` is the build's version authority. Its package name and description must agree with the canonical identity fields in `metadata/project.yml`. The build reads the product name and distribution descriptions from that manifest without installing a YAML parser. Update the matching values in both files for a release; validation fails when the version, slug or GitHub description disagree.
 
-The generated userscript and extension are outputs, not source files. Edit `src/`, `build.mjs`, `package.json` or `metadata/project.yml` as appropriate, then rebuild. Do not hand-edit generated bundles.
+The generated userscript and extension are outputs, not source files. The Chromium extension includes the toolbar popup at `dist/chromium/popup/popup.html`. Edit `src/`, `build.mjs`, `package.json` or `metadata/project.yml` as appropriate, then rebuild. Do not hand-edit generated bundles.
 
 ## Reproducibility
 

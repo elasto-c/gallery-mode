@@ -170,10 +170,10 @@ function createUserscriptAdapter() {
         saveSiteTheme: saveUserscriptSiteTheme,
         target: 'userscript',
         showFloatingLauncher: true,
-        registerEntryPoint(onToggle) {
+        registerEntryPoint(handlers) {
             if (typeof GM_registerMenuCommand === 'function') {
                 try {
-                    GM_registerMenuCommand('Open Gallery Mode', () => onToggle());
+                    GM_registerMenuCommand('Open Gallery Mode', () => handlers.toggle());
                 } catch (_) {
                     /* Floating launcher remains available. */
                 }

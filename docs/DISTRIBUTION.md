@@ -10,12 +10,12 @@ The userscript `@namespace` remains `https://viayoo.com/userscripts/via-gallery`
 
 ## Chromium extension
 
-The generated extension is the complete `dist/chromium/` directory. For local testing, open the browser's extensions page, enable Developer mode, choose **Load unpacked**, and select that directory. To create a Web Store upload archive, zip the contents of `dist/chromium/` so `manifest.json` is at the ZIP root.
+The generated extension is the complete `dist/chromium/` directory, including its toolbar popup and license copy. For local testing, open the browser's extensions page, enable Developer mode, choose **Load unpacked**, and select that directory. To create a Web Store upload archive, zip the contents of `dist/chromium/` so `manifest.json` is at the ZIP root.
 
 The source manifest does not contain a `key` property. No Chrome Web Store signing key, extension listing, publisher account, or update channel is included in this source archive. A published extension's identity and update continuity must be managed using the owner's existing store signing/publishing configuration. Do not generate a new key as part of this source rebrand.
 
 ## Project archive
 
-The project release archive (`gallery-mode-v1.3.6.zip`) contains the complete repository directory, generated userscript, generated extension, tests, documentation and source assets. It is not the same package as the Chromium-only Web Store upload archive.
+The project release archive (`gallery-mode-v1.3.7.zip`) contains the complete repository directory, generated userscript, generated extension, tests, documentation and source assets. It is not the same package as the Chromium-only Web Store upload archive.
 
 External publication has not been performed as part of generating this project archive. Repository and store URLs should be added after the owner establishes the corresponding public destinations.

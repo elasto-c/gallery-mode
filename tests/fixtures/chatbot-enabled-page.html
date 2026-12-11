@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Gallery Mode host-page integration fixture</title></head>
+<body>
+  <main>
+    <article class="product-card" role="link" tabindex="0" onclick="this.dataset.activated = 'yes'">
+      <a href="#product" id="media-link"><img src="https://fixture.test/product.jpg" alt="Product"></a>
+    </article>
+  </main>
+  <aside id="chat-widget" style="position:fixed;right:12px;bottom:12px;z-index:2147483000">
+    <button type="button" id="chat-open">Open chat</button>
+  </aside>
+  <script>
+    document.addEventListener('click', (event) => {
+      if (event.target.closest('#chat-open')) document.body.dataset.chatOpened = 'yes';
+    });
+    const dynamic = document.createElement('div');
+    dynamic.id = 'chat-transcript';
+    new MutationObserver(() => {}).observe(document.body, { childList: true, subtree: true });
+    document.body.append(dynamic);
+  </script>
+</body>
+</html>

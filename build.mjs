@@ -112,6 +112,9 @@ function buildUserscript() {
     fs.rmSync(path.join(distDir, 'via-gallery.user.js'), { force: true });
     const output = `${userscriptHeader}\n\n${bundleModules(userscriptFiles)}`;
     fs.writeFileSync(outFile, output, 'utf8');
+    if (fs.existsSync(path.join(__dirname, 'LICENSE'))) {
+        fs.copyFileSync(path.join(__dirname, 'LICENSE'), path.join(distDir, 'LICENSE'));
+    }
     console.log(`Built ${path.relative(__dirname, outFile)} (v${version})`);
 }
 
@@ -133,7 +136,7 @@ function buildChromium() {
     manifestObj.name = project.chromeStoreName;
     manifestObj.short_name = project.chromeStoreName;
     manifestObj.description = project.extensionDescription;
-    if (manifestObj.action) manifestObj.action.default_title = `Toggle ${project.name}`;
+    if (manifestObj.action) manifestObj.action.default_title = project.name;
     const manifestOutFile = path.join(chromiumDir, 'manifest.json');
     fs.writeFileSync(manifestOutFile, `${JSON.stringify(manifestObj, null, 2)}\n`, 'utf8');
 
@@ -141,6 +144,13 @@ function buildChromium() {
         const iconSrc = path.join(__dirname, 'assets', 'icons', iconFile);
         const iconDst = path.join(chromiumDir, 'icons', iconFile);
         fs.copyFileSync(iconSrc, iconDst);
+    }
+
+    const popupSrc = path.join(__dirname, 'src', 'extension', 'popup');
+    const popupDst = path.join(chromiumDir, 'popup');
+    fs.cpSync(popupSrc, popupDst, { recursive: true });
+    if (fs.existsSync(path.join(__dirname, 'LICENSE'))) {
+        fs.copyFileSync(path.join(__dirname, 'LICENSE'), path.join(chromiumDir, 'LICENSE'));
     }
 
     console.log(`Built ${path.relative(__dirname, chromiumDir)}/ (v${version})`);
@@ -181,12 +191,17 @@ function validateBuild() {
             if (manifest.name !== project.chromeStoreName) errors.push('manifest.json name does not match canonical Chrome Web Store name');
             if (manifest.short_name !== project.chromeStoreName) errors.push('manifest.json short_name does not match canonical Chrome Web Store name');
             if (manifest.description !== project.extensionDescription) errors.push('manifest.json description does not match canonical extension description');
-            if (manifest.action?.default_title !== `Toggle ${project.name}`) errors.push('manifest action title does not match canonical product name');
+            if (manifest.action?.default_title !== project.name) errors.push('manifest action title does not match canonical product name');
+            if (manifest.action?.default_popup !== 'popup/popup.html') errors.push('manifest action must open the Gallery Mode popup');
+            if (!fs.existsSync(path.join(chromiumDir, manifest.action?.default_popup || ''))) errors.push('Manifest popup file missing');
             if (!Array.isArray(manifest.permissions) || !manifest.permissions.includes('storage')) {
                 errors.push('manifest.json is missing the storage permission required for persistent preferences');
             }
             if (!manifest.background?.service_worker || !fs.existsSync(path.join(chromiumDir, manifest.background.service_worker))) {
                 errors.push('Manifest service_worker file missing');
+            }
+            for (const popupFile of ['popup/popup.html', 'popup/popup.css', 'popup/popup.js']) {
+                if (!fs.existsSync(path.join(chromiumDir, popupFile))) errors.push(`Missing extension popup resource ${popupFile}`);
             }
             for (const iconRel of Object.values(manifest.icons || {})) {
                 if (!fs.existsSync(path.join(chromiumDir, iconRel))) {
@@ -257,7 +272,7 @@ function validateBuild() {
         ['theme selector', 'id=\"themeMode\"'],
         ['per-site theme storage', 'via-gallery.theme.v1:'],
         ['system appearance support', 'prefers-color-scheme: dark'],
-        ['reticle icon geometry', 'M9.5 2.5h5M21.5 9.5v5M9.5 21.5h5M2.5 9.5v5']
+        ['radial reticle icon geometry', 'M12 2.5v6.2M21.5 12h-6.2M12 21.5v-6.2M2.5 12h6.2']
     ];
     for (const [feature, fragment] of v134RequiredFragments) {
         if (!userscriptCode.includes(fragment)) errors.push(`Userscript bundle is missing v1.3.4 ${feature}`);
@@ -298,11 +313,19 @@ function validateBuild() {
     if (!fs.existsSync(projectMetadataPath)) errors.push('Missing metadata/project.yml');
     if (fs.existsSync(path.join(__dirname, 'dist', 'via-gallery.user.js'))) errors.push('Obsolete userscript output dist/via-gallery.user.js remains');
 
+    if (!fs.existsSync(path.join(__dirname, 'LICENSE'))) errors.push('Missing root MIT LICENSE file');
+    else {
+        const license = fs.readFileSync(path.join(__dirname, 'LICENSE'), 'utf8');
+        if (!license.includes('MIT License') || !license.includes('Copyright (c) 2026 Elasto Chalwe')) errors.push('LICENSE text or copyright notice is incorrect');
+        if (!fs.existsSync(path.join(__dirname, 'dist', 'LICENSE'))) errors.push('Missing dist/LICENSE for userscript distribution');
+        if (!fs.existsSync(path.join(__dirname, 'dist', 'chromium', 'LICENSE'))) errors.push('Missing dist/chromium/LICENSE');
+    }
+
     const requiredProjectFiles = [
-        'README.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'PRIVACY.md',
+        'README.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'PRIVACY.md', 'LICENSE',
         'metadata/project.yml', 'metadata/github.md', 'metadata/chrome-web-store.md',
         'docs/ARCHITECTURE.md', 'docs/FEATURES.md', 'docs/BUILDING.md',
-        'docs/DISTRIBUTION.md', 'docs/PERMISSIONS.md', 'screenshots/README.md'
+        'docs/DISTRIBUTION.md', 'docs/PERMISSIONS.md', 'docs/POPUP.md', 'screenshots/README.md'
     ];
     for (const relPath of requiredProjectFiles) {
         if (!fs.existsSync(path.join(__dirname, relPath))) errors.push(`Missing required project/documentation file ${relPath}`);

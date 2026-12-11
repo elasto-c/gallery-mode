@@ -43,6 +43,15 @@
             return null;
         }
     }
+    function normalizeLauncherPosition(value) {
+        const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+        const edges = new Set(['top', 'right', 'bottom', 'left']);
+        const edge = edges.has(source.edge) ? source.edge : 'bottom';
+        const number = Number(source.offset);
+        const offset = Number.isFinite(number) ? Math.max(0, Math.min(1, number)) : 1;
+        return { edge, offset: Math.round(offset * 1000) / 1000 };
+    }
+
     const DEFAULT_PREFERENCES = Object.freeze({
         playGifsInGrid: false,
         hideSmall: true,
@@ -51,7 +60,9 @@
         mediaType: 'all',
         orientation: 'all',
         minWidth: 0,
-        minHeight: 0
+        minHeight: 0,
+        launcherVisible: true,
+        launcherPosition: Object.freeze({ edge: 'bottom', offset: 1 })
     });
 
     function normalizePreferences(value) {
@@ -73,7 +84,9 @@
             mediaType: validMediaTypes.has(source.mediaType) ? source.mediaType : DEFAULT_PREFERENCES.mediaType,
             orientation: validOrientations.has(source.orientation) ? source.orientation : DEFAULT_PREFERENCES.orientation,
             minWidth: normalizeRange(source.minWidth),
-            minHeight: normalizeRange(source.minHeight)
+            minHeight: normalizeRange(source.minHeight),
+            launcherVisible: typeof source.launcherVisible === 'boolean' ? source.launcherVisible : DEFAULT_PREFERENCES.launcherVisible,
+            launcherPosition: normalizeLauncherPosition(source.launcherPosition)
         };
     }
 
@@ -122,7 +135,10 @@
         viewerReturnFocusElement: null,
         viewerLoadToken: 0,
         pageSuspended: false,
-        fallbackGifRefreshScheduled: false
+        fallbackGifRefreshScheduled: false,
+        launcherVisible: DEFAULT_PREFERENCES.launcherVisible,
+        launcherPosition: { ...DEFAULT_PREFERENCES.launcherPosition },
+        scanComplete: false
     };
 
     // --- src/core/webp-prober.js ---
@@ -792,7 +808,7 @@
           --vg-app-shadow: 0 2px 8px rgba(0,0,0,.025);
           --vg-viewer-bg: #f0f0ed;
           --vg-viewer-text: #202124;
-          --vg-viewer-top-gradient: linear-gradient(to bottom, rgba(248,248,246,.96) 0%, rgba(248,248,246,.72) 54%, rgba(248,248,246,0) 100%);
+          --vg-viewer-top-gradient: linear-gradient(to bottom, rgba(0,0,0,.40) 0%, rgba(0,0,0,.18) 52%, rgba(0,0,0,0) 100%);
           --vg-viewer-pill-bg: rgba(255,255,255,.78);
           --vg-viewer-pill-border: rgba(25,25,25,.15);
           --vg-viewer-pill-text: #202124;
@@ -841,7 +857,7 @@
           --vg-app-shadow: 0 2px 12px rgba(0,0,0,.22);
           --vg-viewer-bg: #08090a;
           --vg-viewer-text: #ffffff;
-          --vg-viewer-top-gradient: linear-gradient(to bottom, rgba(0,0,0,.68) 0%, rgba(0,0,0,.28) 54%, rgba(0,0,0,0) 100%);
+          --vg-viewer-top-gradient: linear-gradient(to bottom, rgba(0,0,0,.40) 0%, rgba(0,0,0,.18) 52%, rgba(0,0,0,0) 100%);
           --vg-viewer-pill-bg: rgba(34,35,37,.46);
           --vg-viewer-pill-border: rgba(255,255,255,.19);
           --vg-viewer-pill-text: #ffffff;
@@ -901,11 +917,19 @@
           background: var(--vg-launcher-bg);
           box-shadow: 0 5px 22px rgba(0,0,0,.25);
           pointer-events: auto;
-          cursor: pointer;
-          touch-action: manipulation;
+          cursor: grab;
+          touch-action: none;
+          user-select: none;
+          -webkit-user-select: none;
+          --vg-safe-top: env(safe-area-inset-top, 0px);
+          --vg-safe-right: env(safe-area-inset-right, 0px);
+          --vg-safe-bottom: env(safe-area-inset-bottom, 0px);
+          --vg-safe-left: env(safe-area-inset-left, 0px);
         }
-        .launcher svg { width: 23px; height: 23px; }
-        .app-close { position: absolute; z-index: 6; right: max(16px, env(safe-area-inset-right)); bottom: max(18px, env(safe-area-inset-bottom)); }
+        .launcher.is-dragging { cursor: grabbing; transition: none !important; }
+        .safe-area-probe { position: fixed; z-index: -1; width: 0; height: 0; visibility: hidden; pointer-events: none; padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
+        .launcher svg { width: 23px; height: 23px; pointer-events: none; }
+        .app-close { position: absolute; z-index: 6; right: max(16px, env(safe-area-inset-right)); bottom: max(18px, env(safe-area-inset-bottom)); cursor: pointer; touch-action: manipulation; user-select: auto; -webkit-user-select: auto; }
         .app-close svg { width: 20px; height: 20px; }
 
         .app {
@@ -1349,6 +1373,7 @@
         }
       </style>
 
+      <div class="safe-area-probe" id="safeAreaProbe" aria-hidden="true"></div>
       <button class="launcher" id="launcher" type="button" aria-label="Open Gallery Mode" title="Open Gallery Mode" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><rect x="14" y="14" width="7" height="7" rx="1.2"/></svg>
       </button>
@@ -1477,7 +1502,7 @@
           <div class="viewer-counter" id="viewerCounter" aria-hidden="true">01 / 01</div>
           <div class="viewer-tools" id="viewerTools">
             <button class="glass-pill" id="viewerLocate" type="button" aria-label="Find on page" title="Find on page" disabled>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="6.4"/><path d="M9.5 2.5h5M21.5 9.5v5M9.5 21.5h5M2.5 9.5v5"/></svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="6.4"/><path d="M12 2.5v6.2M21.5 12h-6.2M12 21.5v-6.2M2.5 12h6.2"/></svg>
             </button>
             <button class="glass-pill" id="viewerInfoToggle" type="button" aria-label="Show media information" aria-controls="viewerInfoPanel" aria-expanded="false" title="Media information">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5h.01"/></svg>
@@ -1546,9 +1571,25 @@
         host.style.colorScheme = initialResolvedTheme;
 
         (document.documentElement || document.body).appendChild(host);
+        // Keep the isolated UI mount stable if a host-page widget replaces a large
+        // DOM subtree. The host is restored at the next safe launch or observer turn.
+        function ensureHostAttached() {
+            if (host.isConnected) return true;
+            const root = document.documentElement;
+            if (!root) return false;
+            root.appendChild(host);
+            return host.isConnected;
+        }
+
+        host.addEventListener('click', (event) => {
+            // Keep Gallery Mode controls from bubbling into page-level delegated
+            // click handlers (for example, embedded chatbot launchers and cards).
+            event.stopPropagation();
+        });
 
         const $ = (id) => shadow.getElementById(id);
         const launcher = $('launcher');
+        const safeAreaProbe = $('safeAreaProbe');
         const app = $('app');
         const gridTab = $('gridTab');
         const detailsTab = $('detailsTab');
@@ -1583,6 +1624,8 @@
         let themePreferenceChanged = false;
         let sourceHighlightTimer = 0;
         let sourceHighlightCleanup = null;
+        let launcherDrag = null;
+        let suppressLauncherClick = false;
 
         function applyTheme() {
             const resolved = state.themePreference === 'system'
@@ -1865,8 +1908,10 @@
             });
 
             if (isFullScan) cleanupDetachedRecordElements();
+            state.scanComplete = true;
             updateLauncher();
             if (state.isOpen) renderCurrentView();
+            notifyPopupState();
         }
 
         function scheduleScan(elements = null) {
@@ -1888,12 +1933,13 @@
         }
 
         function savePreferences() {
-            if (typeof adapter.savePreferences !== 'function') return;
+            if (typeof adapter.savePreferences !== 'function') return Promise.resolve(false);
             const snapshot = preferenceSnapshot(state);
             preferenceWriteQueue = preferenceWriteQueue
                 .catch(() => {})
                 .then(() => adapter.savePreferences(snapshot))
-                .catch(() => {});
+                .catch(() => false);
+            return preferenceWriteQueue;
         }
 
         function schedulePreferenceSave(immediate = false) {
@@ -1931,8 +1977,193 @@
             updateDimensionAvailabilityNote(collection);
         }
 
+        const launcherPresetPositions = {
+            'top-left': { edge: 'top', offset: 0 },
+            'top-centre': { edge: 'top', offset: 0.5 },
+            'top-right': { edge: 'top', offset: 1 },
+            'right-centre': { edge: 'right', offset: 0.5 },
+            'bottom-right': { edge: 'bottom', offset: 1 },
+            'bottom-centre': { edge: 'bottom', offset: 0.5 },
+            'bottom-left': { edge: 'bottom', offset: 0 },
+            'left-centre': { edge: 'left', offset: 0.5 }
+        };
+
+        function launcherSafeInsets() {
+            const computed = window.getComputedStyle && safeAreaProbe ? window.getComputedStyle(safeAreaProbe) : null;
+            const read = (property) => {
+                const value = Number.parseFloat(computed?.[property] || '0');
+                return Number.isFinite(value) && value > 0 ? value : 0;
+            };
+            return { top: read('paddingTop'), right: read('paddingRight'), bottom: read('paddingBottom'), left: read('paddingLeft') };
+        }
+
+        function launcherBounds() {
+            const insets = launcherSafeInsets();
+            const width = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 1);
+            const height = Math.max(1, window.innerHeight || document.documentElement.clientHeight || 1);
+            const size = launcher.offsetWidth || 50;
+            const marginX = 16;
+            const marginTop = 16;
+            const marginBottom = 18;
+            const minX = Math.min(Math.max(0, width - size), marginX + insets.left);
+            const maxX = Math.max(minX, width - size - marginX - insets.right);
+            const minY = Math.min(Math.max(0, height - size), marginTop + insets.top);
+            const maxY = Math.max(minY, height - size - marginBottom - insets.bottom);
+            return { minX, maxX, minY, maxY, size, width, height };
+        }
+
+        function launcherPresetName(position = state.launcherPosition) {
+            let nearest = 'custom';
+            let distance = Infinity;
+            Object.entries(launcherPresetPositions).forEach(([name, preset]) => {
+                if (preset.edge !== position.edge) return;
+                const currentDistance = Math.abs(preset.offset - position.offset);
+                if (currentDistance < distance) { distance = currentDistance; nearest = name; }
+            });
+            return distance <= 0.035 ? nearest : 'custom';
+        }
+
+        function applyLauncherPosition(position = state.launcherPosition) {
+            const normalized = normalizeLauncherPosition(position);
+            const bounds = launcherBounds();
+            let x = bounds.maxX;
+            let y = bounds.maxY;
+            if (normalized.edge === 'top' || normalized.edge === 'bottom') {
+                x = bounds.minX + (bounds.maxX - bounds.minX) * normalized.offset;
+                y = normalized.edge === 'top' ? bounds.minY : bounds.maxY;
+            } else {
+                x = normalized.edge === 'left' ? bounds.minX : bounds.maxX;
+                y = bounds.minY + (bounds.maxY - bounds.minY) * normalized.offset;
+            }
+            launcher.style.left = `${Math.round(x)}px`;
+            launcher.style.top = `${Math.round(y)}px`;
+            launcher.style.right = 'auto';
+            launcher.style.bottom = 'auto';
+        }
+
         function updateLauncher() {
-            launcher.hidden = !adapter.showFloatingLauncher || state.isOpen || state.records.length === 0;
+            launcher.hidden = !adapter.showFloatingLauncher || !state.launcherVisible || state.isOpen || state.records.length === 0;
+        }
+
+        function popupStateSnapshot() {
+            const collection = collectionRecords();
+            const images = collection.reduce((count, record) => count + (record.type === 'image' ? 1 : 0), 0);
+            const videos = collection.length - images;
+            return {
+                active: state.isOpen,
+                launcherEnabled: state.launcherVisible,
+                launcherVisible: !launcher.hidden,
+                launcherPosition: { ...state.launcherPosition },
+                scanComplete: state.scanComplete,
+                counts: { total: collection.length, images, videos }
+            };
+        }
+
+        function notifyPopupState() {
+            if (typeof adapter.notifyPopupState !== 'function') return;
+            try { adapter.notifyPopupState(popupStateSnapshot()); } catch (_) { /* Popup state is supplementary to the page UI. */ }
+        }
+
+        function setLauncherVisible(visible) {
+            state.launcherVisible = visible === true;
+            updateLauncher();
+            return savePreferences().then(() => {
+                notifyPopupState();
+                return popupStateSnapshot();
+            });
+        }
+
+        function setLauncherPosition(position) {
+            state.launcherPosition = normalizeLauncherPosition(position);
+            applyLauncherPosition();
+            return savePreferences().then(() => {
+                notifyPopupState();
+                return popupStateSnapshot();
+            });
+        }
+
+        function finalizeLauncherDrag(event) {
+            if (!launcherDrag || (event && event.pointerId !== launcherDrag.pointerId)) return;
+            const drag = launcherDrag;
+            launcherDrag = null;
+            launcher.classList.remove('is-dragging');
+            try { if (launcher.hasPointerCapture?.(drag.pointerId)) launcher.releasePointerCapture(drag.pointerId); } catch (_) { /* Pointer may already be released. */ }
+            if (!drag.moved) return;
+            const bounds = launcherBounds();
+            const rect = launcher.getBoundingClientRect();
+            const x = Math.max(bounds.minX, Math.min(bounds.maxX, rect.left));
+            const y = Math.max(bounds.minY, Math.min(bounds.maxY, rect.top));
+            const distances = [
+                ['left', x - bounds.minX],
+                ['right', bounds.maxX - x],
+                ['top', y - bounds.minY],
+                ['bottom', bounds.maxY - y]
+            ].sort((a, b) => a[1] - b[1]);
+            const edge = distances[0][0];
+            const offset = edge === 'top' || edge === 'bottom'
+                ? (bounds.maxX === bounds.minX ? 0.5 : (x - bounds.minX) / (bounds.maxX - bounds.minX))
+                : (bounds.maxY === bounds.minY ? 0.5 : (y - bounds.minY) / (bounds.maxY - bounds.minY));
+            state.launcherPosition = normalizeLauncherPosition({ edge, offset });
+            applyLauncherPosition();
+            suppressLauncherClick = true;
+            window.setTimeout(() => { suppressLauncherClick = false; }, 250);
+            schedulePreferenceSave(true);
+            notifyPopupState();
+        }
+
+        function handleLauncherPointerDown(event) {
+            if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return;
+            if (state.isOpen || launcher.hidden) return;
+            const rect = launcher.getBoundingClientRect();
+            launcherDrag = {
+                pointerId: event.pointerId,
+                startX: event.clientX,
+                startY: event.clientY,
+                startLeft: rect.left,
+                startTop: rect.top,
+                moved: false
+            };
+            try { launcher.setPointerCapture(event.pointerId); } catch (_) { /* Window-level pointer events still provide a safe fallback. */ }
+            event.stopPropagation();
+        }
+
+        function handleLauncherPointerMove(event) {
+            if (!launcherDrag || event.pointerId !== launcherDrag.pointerId) return;
+            const dx = event.clientX - launcherDrag.startX;
+            const dy = event.clientY - launcherDrag.startY;
+            if (!launcherDrag.moved && Math.hypot(dx, dy) >= 6) {
+                launcherDrag.moved = true;
+                launcher.classList.add('is-dragging');
+            }
+            if (!launcherDrag.moved) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const bounds = launcherBounds();
+            const x = Math.max(bounds.minX, Math.min(bounds.maxX, launcherDrag.startLeft + dx));
+            const y = Math.max(bounds.minY, Math.min(bounds.maxY, launcherDrag.startTop + dy));
+            launcher.style.left = `${Math.round(x)}px`;
+            launcher.style.top = `${Math.round(y)}px`;
+            launcher.style.right = 'auto';
+            launcher.style.bottom = 'auto';
+        }
+
+        function handleLauncherPointerUp(event) {
+            if (!launcherDrag || event.pointerId !== launcherDrag.pointerId) return;
+            if (launcherDrag.moved) {
+                event.preventDefault();
+                event.stopPropagation();
+            }
+            finalizeLauncherDrag(event);
+        }
+
+        function handleLauncherPointerCancel(event) {
+            if (!launcherDrag || event.pointerId !== launcherDrag.pointerId) return;
+            if (launcherDrag.moved) finalizeLauncherDrag(event);
+            else {
+                launcherDrag = null;
+                launcher.classList.remove('is-dragging');
+                applyLauncherPosition();
+            }
         }
 
         function setOverflowLocked(locked) {
@@ -2017,7 +2248,7 @@
         }
 
         function openGallery(fromHistory = false) {
-            if (state.isOpen) return;
+            if (state.isOpen || !ensureHostAttached()) return;
             state.restoreFocusElement = shadow.activeElement || document.activeElement;
             scanMedia();
             state.historyEntryActive = fromHistory === true ? true : pushOverlayHistory();
@@ -2034,9 +2265,10 @@
             updateLauncher();
             $('galleryPanel').scrollTop = 0;
             focusElement(gridTab);
+            notifyPopupState();
         }
 
-        function closeGallery(fromPopState = false) {
+        function closeGallery(fromPopState = false, afterPageRestore = null) {
             const shouldReturnToPage = !fromPopState && state.historyEntryActive;
             state.historyEntryActive = false;
             state.isOpen = false;
@@ -2077,8 +2309,28 @@
                 focusElement(launcher);
             }
             if (shouldReturnToPage) {
-                try { history.back(); } catch (_) { /* Gallery is already closed if history navigation is unavailable. */ }
+                let callbackCalled = false;
+                let fallbackTimer = 0;
+                const finishPageRestore = () => {
+                    if (callbackCalled) return;
+                    callbackCalled = true;
+                    window.clearTimeout(fallbackTimer);
+                    window.removeEventListener('popstate', finishPageRestore);
+                    if (typeof afterPageRestore === 'function') afterPageRestore();
+                };
+                if (typeof afterPageRestore === 'function') {
+                    window.addEventListener('popstate', finishPageRestore, { once: true });
+                    fallbackTimer = window.setTimeout(finishPageRestore, 500);
+                }
+                try { history.back(); }
+                catch (_) {
+                    // Gallery is already closed if history navigation is unavailable.
+                    if (typeof afterPageRestore === 'function') finishPageRestore();
+                }
+            } else if (typeof afterPageRestore === 'function') {
+                afterPageRestore();
             }
+            notifyPopupState();
         }
 
         function setActiveTab(tab) {
@@ -2361,22 +2613,28 @@
             viewerLocate.setAttribute('aria-label', available ? 'Find on page' : 'Original webpage element unavailable');
         }
 
-        function locateCurrentMedia() {
+        function locateCurrentMedia(event) {
+            event?.preventDefault?.();
+            event?.stopPropagation?.();
             const element = currentViewerRecord()?.element;
             if (!element || !element.isConnected || typeof element.scrollIntoView !== 'function') {
                 viewerLocate.disabled = true;
                 showToast('The original webpage element is no longer available.');
                 return;
             }
-            closeGallery();
-            const reveal = () => {
-                if (!element.isConnected) return;
-                try { element.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' }); }
-                catch (_) { try { element.scrollIntoView(); } catch (_) { /* The page may be changing. */ } }
-                highlightPageElement(element);
+            const revealAfterRestore = () => {
+                const schedule = window.requestAnimationFrame || ((callback) => window.setTimeout(callback, 16));
+                schedule(() => schedule(() => {
+                    // Never fall back to the document or an ancestor when the exact
+                    // discovered source has disappeared during host-page navigation.
+                    if (!element.isConnected || typeof element.scrollIntoView !== 'function') return;
+                    try { element.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' }); }
+                    catch (_) { try { element.scrollIntoView(); } catch (_) { /* The page may be changing. */ } }
+                    highlightPageElement(element);
+                }));
             };
-            const schedule = window.requestAnimationFrame || ((callback) => window.setTimeout(callback, 16));
-            schedule(() => schedule(reveal));
+            clearSourceHighlight();
+            closeGallery(false, revealAfterRestore);
         }
 
         function createMasonryColumn(index) {
@@ -3356,7 +3614,28 @@
             viewerStage.classList.remove('is-panning');
         }
 
-        launcher.addEventListener('click', () => openGallery());
+        applyLauncherPosition();
+        launcher.addEventListener('pointerdown', handleLauncherPointerDown);
+        launcher.addEventListener('pointermove', handleLauncherPointerMove, { passive: false });
+        launcher.addEventListener('pointerup', handleLauncherPointerUp);
+        launcher.addEventListener('pointercancel', handleLauncherPointerCancel);
+        launcher.addEventListener('lostpointercapture', handleLauncherPointerCancel);
+        launcher.addEventListener('click', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (suppressLauncherClick) { suppressLauncherClick = false; return; }
+            openGallery();
+            notifyPopupState();
+        });
+        window.addEventListener('resize', () => {
+            if (!launcherDrag || !launcherDrag.moved) applyLauncherPosition();
+            else {
+                const bounds = launcherBounds();
+                const rect = launcher.getBoundingClientRect();
+                launcher.style.left = `${Math.round(Math.max(bounds.minX, Math.min(bounds.maxX, rect.left)))}px`;
+                launcher.style.top = `${Math.round(Math.max(bounds.minY, Math.min(bounds.maxY, rect.top)))}px`;
+            }
+        }, { passive: true });
         appClose.addEventListener('click', () => closeGallery());
         themeModeSelect.addEventListener('change', (event) => setThemePreference(event.target.value));
         gridTab.addEventListener('click', () => setActiveTab('grid'));
@@ -3532,6 +3811,7 @@
         }
 
         state.observer = new MutationObserver((mutations) => {
+            if (!host.isConnected && document.documentElement) ensureHostAttached();
             const relevantElements = new Set();
             const removedNodes = [];
             mutations.forEach((mutation) => {
@@ -3555,9 +3835,16 @@
             ]
         });
 
-        adapter.registerEntryPoint(() => {
-            if (state.isOpen) closeGallery();
-            else openGallery();
+        adapter.registerEntryPoint({
+            toggle() {
+                if (state.isOpen) closeGallery();
+                else openGallery();
+                notifyPopupState();
+                return popupStateSnapshot();
+            },
+            getState: popupStateSnapshot,
+            setLauncherVisible,
+            setLauncherPosition
         });
 
         document.addEventListener('load', (event) => {
@@ -3778,16 +4065,40 @@
             saveSiteTheme: saveChromiumSiteTheme,
             target: 'chromium',
             showFloatingLauncher: true,
-            registerEntryPoint(onToggle) {
+            registerEntryPoint(handlers) {
                 if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.onMessage) return;
+                const actions = {
+                    'via-gallery:popup:get-state': () => handlers.getState(),
+                    'via-gallery:popup:toggle': () => handlers.toggle(),
+                    'via-gallery:popup:set-launcher-visible': (message) => handlers.setLauncherVisible(message.visible),
+                    'via-gallery:popup:set-launcher-position': (message) => handlers.setLauncherPosition(message.position)
+                };
                 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-                    if (!message || message.type !== 'via-gallery:toggle') return;
-                    if (sender?.id && chrome.runtime?.id && sender.id !== chrome.runtime.id) return;
-                    onToggle();
-                    if (typeof sendResponse === 'function') {
-                        sendResponse({ ok: true });
+                    if (!message || typeof actions[message.type] !== 'function') return false;
+                    if (!sender?.id || sender.id !== chrome.runtime?.id) return false;
+                    let result;
+                    try {
+                        result = actions[message.type](message);
+                    } catch (error) {
+                        sendResponse({ ok: false, error: error?.message || 'Gallery Mode action failed.' });
+                        return false;
                     }
+                    if (result && typeof result.then === 'function') {
+                        result.then((snapshot) => sendResponse({ ok: true, state: snapshot }))
+                            .catch((error) => sendResponse({ ok: false, error: error?.message || 'Gallery Mode action failed.' }));
+                        return true;
+                    }
+                    sendResponse({ ok: true, state: result });
+                    return false;
                 });
+            },
+            notifyPopupState(snapshot) {
+                if (typeof chrome === 'undefined' || !chrome.runtime || typeof chrome.runtime.sendMessage !== 'function') return;
+                try {
+                    chrome.runtime.sendMessage({ type: 'via-gallery:popup-state', state: snapshot }, () => {
+                        void chrome.runtime?.lastError;
+                    });
+                } catch (_) { /* The popup may be closed or the extension context may be stopping. */ }
             },
             downloadMedia(url, filename, showToast) {
                 if (/^(blob:|data:)/i.test(url)) {

@@ -21,4 +21,6 @@ Prepared repository identity:
 
 This project archive prepares files for a repository named `gallery-mode`. It does not rename or publish a remote GitHub repository, change its visibility, configure Issues/Discussions, or create a release. Those actions require the repository owner's account and explicit configuration.
 
-No `LICENSE` file or licence selection was present in the v1.3.5 baseline. The project owner must decide the licence before describing the repository as open source under a particular licence. This project does not select a licence on the owner's behalf.
+## License
+
+The project is distributed under the [MIT License](../LICENSE), with copyright notice `Copyright (c) 2026 Elasto Chalwe`. Bundled third-party components and assets, if any, remain subject to their own licenses and notices; the project license does not replace those terms.

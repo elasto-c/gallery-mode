@@ -39,7 +39,7 @@ const GALLERY_SHADOW_TEMPLATE = `
       --vg-app-shadow: 0 2px 8px rgba(0,0,0,.025);
       --vg-viewer-bg: #f0f0ed;
       --vg-viewer-text: #202124;
-      --vg-viewer-top-gradient: linear-gradient(to bottom, rgba(248,248,246,.96) 0%, rgba(248,248,246,.72) 54%, rgba(248,248,246,0) 100%);
+      --vg-viewer-top-gradient: linear-gradient(to bottom, rgba(0,0,0,.40) 0%, rgba(0,0,0,.18) 52%, rgba(0,0,0,0) 100%);
       --vg-viewer-pill-bg: rgba(255,255,255,.78);
       --vg-viewer-pill-border: rgba(25,25,25,.15);
       --vg-viewer-pill-text: #202124;
@@ -88,7 +88,7 @@ const GALLERY_SHADOW_TEMPLATE = `
       --vg-app-shadow: 0 2px 12px rgba(0,0,0,.22);
       --vg-viewer-bg: #08090a;
       --vg-viewer-text: #ffffff;
-      --vg-viewer-top-gradient: linear-gradient(to bottom, rgba(0,0,0,.68) 0%, rgba(0,0,0,.28) 54%, rgba(0,0,0,0) 100%);
+      --vg-viewer-top-gradient: linear-gradient(to bottom, rgba(0,0,0,.40) 0%, rgba(0,0,0,.18) 52%, rgba(0,0,0,0) 100%);
       --vg-viewer-pill-bg: rgba(34,35,37,.46);
       --vg-viewer-pill-border: rgba(255,255,255,.19);
       --vg-viewer-pill-text: #ffffff;
@@ -148,11 +148,19 @@ const GALLERY_SHADOW_TEMPLATE = `
       background: var(--vg-launcher-bg);
       box-shadow: 0 5px 22px rgba(0,0,0,.25);
       pointer-events: auto;
-      cursor: pointer;
-      touch-action: manipulation;
+      cursor: grab;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      --vg-safe-top: env(safe-area-inset-top, 0px);
+      --vg-safe-right: env(safe-area-inset-right, 0px);
+      --vg-safe-bottom: env(safe-area-inset-bottom, 0px);
+      --vg-safe-left: env(safe-area-inset-left, 0px);
     }
-    .launcher svg { width: 23px; height: 23px; }
-    .app-close { position: absolute; z-index: 6; right: max(16px, env(safe-area-inset-right)); bottom: max(18px, env(safe-area-inset-bottom)); }
+    .launcher.is-dragging { cursor: grabbing; transition: none !important; }
+    .safe-area-probe { position: fixed; z-index: -1; width: 0; height: 0; visibility: hidden; pointer-events: none; padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
+    .launcher svg { width: 23px; height: 23px; pointer-events: none; }
+    .app-close { position: absolute; z-index: 6; right: max(16px, env(safe-area-inset-right)); bottom: max(18px, env(safe-area-inset-bottom)); cursor: pointer; touch-action: manipulation; user-select: auto; -webkit-user-select: auto; }
     .app-close svg { width: 20px; height: 20px; }
 
     .app {
@@ -596,6 +604,7 @@ const GALLERY_SHADOW_TEMPLATE = `
     }
   </style>
 
+  <div class="safe-area-probe" id="safeAreaProbe" aria-hidden="true"></div>
   <button class="launcher" id="launcher" type="button" aria-label="Open Gallery Mode" title="Open Gallery Mode" hidden>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><rect x="14" y="14" width="7" height="7" rx="1.2"/></svg>
   </button>
@@ -724,7 +733,7 @@ const GALLERY_SHADOW_TEMPLATE = `
       <div class="viewer-counter" id="viewerCounter" aria-hidden="true">01 / 01</div>
       <div class="viewer-tools" id="viewerTools">
         <button class="glass-pill" id="viewerLocate" type="button" aria-label="Find on page" title="Find on page" disabled>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="6.4"/><path d="M9.5 2.5h5M21.5 9.5v5M9.5 21.5h5M2.5 9.5v5"/></svg>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="6.4"/><path d="M12 2.5v6.2M21.5 12h-6.2M12 21.5v-6.2M2.5 12h6.2"/></svg>
         </button>
         <button class="glass-pill" id="viewerInfoToggle" type="button" aria-label="Show media information" aria-controls="viewerInfoPanel" aria-expanded="false" title="Media information">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5h.01"/></svg>

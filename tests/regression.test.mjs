@@ -276,7 +276,8 @@ assert.deepEqual(JSON.parse(JSON.stringify(context.__density)), {
 const defaults = JSON.parse(JSON.stringify(vm.runInContext('normalizePreferences(null)', context)));
 assert.deepEqual(defaults, {
     playGifsInGrid: false, hideSmall: true, excludeDuplicates: true,
-    masonryDensity: 'default', mediaType: 'all', orientation: 'all', minWidth: 0, minHeight: 0
+    masonryDensity: 'default', mediaType: 'all', orientation: 'all', minWidth: 0, minHeight: 0,
+    launcherVisible: true, launcherPosition: { edge: 'bottom', offset: 1 }
 });
 context.__savedPrefs = {
     playGifsInGrid: true, hideSmall: false, excludeDuplicates: false,
@@ -285,8 +286,15 @@ context.__savedPrefs = {
 };
 assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext('normalizePreferences(globalThis.__savedPrefs)', context))), {
     playGifsInGrid: true, hideSmall: false, excludeDuplicates: false,
-    masonryDensity: 'dense', mediaType: 'video', orientation: 'portrait', minWidth: 1600, minHeight: 300
+    masonryDensity: 'dense', mediaType: 'video', orientation: 'portrait', minWidth: 1600, minHeight: 300,
+    launcherVisible: true, launcherPosition: { edge: 'bottom', offset: 1 }
 });
+context.__launcherPrefs = vm.runInContext(`normalizePreferences({ launcherVisible: false, launcherPosition: { edge: 'top', offset: 0.3728 } })`, context);
+assert.equal(context.__launcherPrefs.launcherVisible, false);
+assert.deepEqual(JSON.parse(JSON.stringify(context.__launcherPrefs.launcherPosition)), { edge: 'top', offset: 0.373 });
+context.__invalidLauncherPrefs = vm.runInContext(`normalizePreferences({ launcherVisible: 'false', launcherPosition: { edge: 'diagonal', offset: Infinity } })`, context);
+assert.equal(context.__invalidLauncherPrefs.launcherVisible, true);
+assert.deepEqual(JSON.parse(JSON.stringify(context.__invalidLauncherPrefs.launcherPosition)), { edge: 'bottom', offset: 1 });
 context.__badPrefs = { playGifsInGrid: 'yes', hideSmall: 1, masonryDensity: 'extreme', mediaType: 'audio', orientation: 'diagonal', minWidth: 'bad', minHeight: -500 };
 assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext('normalizePreferences(globalThis.__badPrefs)', context))), defaults, 'malformed and unknown preference values must fall back to defaults');
 
@@ -376,7 +384,8 @@ const featuresDocs = read('docs/FEATURES.md');
 assert.match(app, /await Promise\.allSettled\(/, 'preferences must load before UI construction');
 assert.ok(app.indexOf('await Promise.allSettled(') < app.indexOf('document.createElement(\'div\')'), 'theme and preferences resolve before the host becomes visible');
 assert.match(app, /schedulePreferenceSave\(/, 'preference changes must be persisted');
-assert.match(app, /closeGallery\(\);[\s\S]*?element\.scrollIntoView/, 'Find on page must restore/close the gallery before page scrolling');
+assert.match(app, /closeGallery\(false, revealAfterRestore\)/, 'Find on page must wait for gallery/history restoration before page scrolling');
+assert.match(app, /element\.scrollIntoView\(\{ behavior: 'smooth', block: 'center'/, 'Find on page scrolls the exact source after restore');
 assert.match(app, /highlightPageElement\(element\)/, 'Find on page must temporarily highlight the source element');
 assert.match(app, /viewerInfoPanel/);
 assert.match(app, /appendViewerInfoRow\(content, 'Source host'/);
@@ -444,7 +453,7 @@ assert.match(template, /class="launcher app-close"[^>]*aria-label="Close Gallery
 assert.match(template, /\.app-close\s*\{[^}]*position:\s*absolute[^}]*right:\s*max\(16px,\s*env\(safe-area-inset-right\)\)[^}]*bottom:\s*max\(18px,\s*env\(safe-area-inset-bottom\)\)/);
 assert.match(app, /appClose\.addEventListener\('click', \(\) => closeGallery\(\)\)/);
 assert.match(template, /\.viewer-top\s*\{[^}]*column-gap:\s*7px/);
-assert.match(template, /<circle cx="12" cy="12" r="6\.4"\/><path d="M9\.5 2\.5h5M21\.5 9\.5v5M9\.5 21\.5h5M2\.5 9\.5v5"\/>/);
+assert.match(template, /<circle cx="12" cy="12" r="6\.4"\/><path d="M12 2\.5v6\.2M21\.5 12h-6\.2M12 21\.5v-6\.2M2\.5 12h6\.2"\/>/);
 const locateStart = template.indexOf('id="viewerLocate"');
 const locateButton = template.slice(locateStart, template.indexOf('</button>', locateStart));
 assert.match(locateButton, /stroke-width="1\.9"/);
@@ -593,12 +602,13 @@ assert.match(featuresDocs, /do not consistently identify physical wheel hardware
 // v1.3.6 identity continuity and documentation architecture.
 assert.match(projectMetadata, /name: "Gallery Mode"/);
 assert.match(projectMetadata, /slug: "gallery-mode"/);
-assert.match(projectMetadata, /version: "1\.3\.6"/);
-assert.match(projectMetadata, /license_status: "undecided"/);
+assert.match(projectMetadata, /version: "1\.3\.7"/);
+assert.match(projectMetadata, /license: "MIT"/);
 assert.match(projectMetadata, /Browse images and videos from any webpage in a clean, immersive gallery\./);
 assert.match(projectMetadata, /Turn any webpage into a gallery of images and videos\./);
 assert.match(read('package.json'), /"name": "gallery-mode"/);
-assert.match(read('package.json'), /"version": "1\.3\.6"/);
+assert.match(read('package.json'), /"version": "1\.3\.7"/);
+assert.match(read('package.json'), /"license": "MIT"/);
 assert.match(build, /dist\/gallery-mode\.user\.js/);
 assert.match(build, /project\.literalName/);
 assert.match(build, /metadata\/project\.yml/);
@@ -610,6 +620,7 @@ assert.match(template, /aria-label="Open Gallery Mode"/);
 assert.match(template, /aria-label="Gallery Mode"/);
 assert.match(template, /aria-label="Gallery Mode views"/);
 assert.match(changelog, /## 1\.3\.6 — Gallery Mode identity and documentation architecture/);
+assert.match(changelog, /## 1\.3\.7 — Extension popup, launcher positioning and interaction hardening/);
 assert.match(changelog, /## 1\.0\.0 — Initial image gallery/);
 assert.match(readme, /dist\/gallery-mode\.user\.js/);
 assert.doesNotMatch(readme, /dist\/via-gallery\.user\.js/);
@@ -620,12 +631,13 @@ assert.match(generatedUserscript, /@namespace\s+https:\/\/viayoo\.com\/userscrip
 assert.doesNotMatch(generatedUserscript, /Via Gallery/);
 assert.equal(generatedManifest.name, 'Gallery Mode');
 assert.equal(generatedManifest.short_name, 'Gallery Mode');
-assert.equal(generatedManifest.version, '1.3.6');
-assert.equal(generatedManifest.action.default_title, 'Toggle Gallery Mode');
+assert.equal(generatedManifest.version, '1.3.7');
+assert.equal(generatedManifest.action.default_title, 'Gallery Mode');
+assert.equal(generatedManifest.action.default_popup, 'popup/popup.html');
 assert.equal(fs.existsSync(path.join(root, 'dist/via-gallery.user.js')), false);
 for (const doc of [
     'docs/ARCHITECTURE.md', 'docs/FEATURES.md', 'docs/BUILDING.md',
-    'docs/DISTRIBUTION.md', 'docs/PERMISSIONS.md', 'metadata/github.md',
+    'docs/DISTRIBUTION.md', 'docs/PERMISSIONS.md', 'docs/POPUP.md', 'metadata/github.md',
     'metadata/chrome-web-store.md', 'screenshots/README.md', 'CONTRIBUTING.md', 'PRIVACY.md'
 ]) assert.ok(fs.existsSync(path.join(root, doc)), `Missing documentation file ${doc}`);
 assert.match(contributing, /npm run build[\s\S]*npm run validate[\s\S]*npm test/);
@@ -634,9 +646,169 @@ assert.match(privacy, /WebP/);
 assert.match(architectureDocs, /via-gallery\.preferences\.v1/);
 assert.match(distributionDocs, /stable legacy metadata identifier/);
 assert.match(permissionsDocs, /GM_xmlhttpRequest/);
-assert.match(githubMetadata, /no `LICENSE` file or licence selection was present/i);
+assert.match(githubMetadata, /MIT License/);
 assert.match(storeMetadata, /Not yet established/);
 assert.match(screenshotsPlaceholder, /No screenshots or promotional artwork are included/);
 
-console.log('Passed Gallery Mode v1.3.6 regression checks: existing v1.3.5 contracts, canonical identity, metadata-driven builds, distribution naming, storage continuity and documentation architecture.');
+
+// v1.3.7 popup, launcher position persistence, host-page hardening and UI polish.
+const popupHtml = read('src/extension/popup/popup.html');
+const popupCss = read('src/extension/popup/popup.css');
+const popupJs = read('src/extension/popup/popup.js');
+const serviceWorker = read('src/extension/service-worker.js');
+assert.equal(manifestTemplate.action.default_popup, 'popup/popup.html');
+assert.match(popupHtml, /id="toggleGallery"/);
+assert.match(popupHtml, /id="launcherVisible"/);
+assert.match(popupHtml, /id="launcherPosition"/);
+assert.match(popupHtml, /id="mediaSummary"/);
+for (const preset of ['top-left', 'top-centre', 'top-right', 'right-centre', 'bottom-right', 'bottom-centre', 'bottom-left', 'left-centre']) {
+    assert.match(popupHtml, new RegExp(`value="${preset}"`));
+    assert.ok(popupJs.includes(`'${preset}'`), `Popup preset ${preset} must map to an edge-relative position`);
+}
+assert.match(popupJs, /via-gallery:popup:get-state/);
+assert.match(popupJs, /via-gallery:popup:toggle/);
+assert.match(popupJs, /via-gallery:popup:set-launcher-visible/);
+assert.match(popupJs, /via-gallery:popup:set-launcher-position/);
+assert.match(popupJs, /via-gallery:popup-state/);
+assert.match(chromiumAdapter, /function notifyPopupState|notifyPopupState\(snapshot\)/);
+assert.match(chromiumAdapter, /via-gallery:popup:get-state/);
+assert.match(chromiumAdapter, /handlers\.setLauncherPosition/);
+assert.match(serviceWorker, /via-gallery:webp-header/);
+assert.doesNotMatch(serviceWorker, /chrome\.action\.onClicked/);
+assert.match(app, /function popupStateSnapshot\(\)/);
+assert.match(app, /counts: \{ total: collection\.length, images, videos \}/);
+assert.match(app, /function applyLauncherPosition\(/);
+assert.match(app, /function handleLauncherPointerDown\(/);
+assert.match(app, /function finalizeLauncherDrag\(/);
+assert.match(app, /normalizeLauncherPosition\(position\)/);
+assert.match(app, /launcherEnabled: state\.launcherVisible/);
+assert.match(app, /launcher\.hidden = !adapter\.showFloatingLauncher \|\| !state\.launcherVisible/);
+assert.match(state, /launcherVisible: typeof source\.launcherVisible === 'boolean'/);
+assert.match(state, /launcherPosition: normalizeLauncherPosition\(source\.launcherPosition\)/);
+assert.match(template, /id="safeAreaProbe"/);
+assert.match(template, /\.app-close \{[^}]*cursor: pointer[^}]*touch-action: manipulation/);
+assert.match(app, /host\.addEventListener\('click', \(event\) => \{[\s\S]*?event\.stopPropagation\(\)/);
+assert.match(app, /if \(\!host\.isConnected && document\.documentElement\) ensureHostAttached\(\)/);
+assert.match(app, /function locateCurrentMedia\(event\)/);
+assert.match(app, /event\?\.preventDefault\?\.\(\)/);
+assert.match(app, /closeGallery\(false, revealAfterRestore\)/);
+assert.match(template, /M12 2\.5v6\.2M21\.5 12h-6\.2M12 21\.5v-6\.2M2\.5 12h6\.2/);
+assert.match(template, /rgba\(0,0,0,\.40\).*rgba\(0,0,0,\.18\)/);
+assert.match(popupCss, /width: 292px/);
+assert.match(popupCss, /:focus-visible/);
+assert.match(popupHtml, /<script src="popup\.js" defer><\/script>/);
+assert.match(read('LICENSE'), /MIT License[\s\S]*Copyright \(c\) 2026 Elasto Chalwe/);
+assert.match(read('package.json'), /"license": "MIT"/);
+assert.match(projectMetadata, /license: "MIT"/);
+assert.ok(fs.existsSync(path.join(root, 'tests/fixtures/chatbot-enabled-page.html')));
+assert.ok(fs.existsSync(path.join(root, 'tests/fixtures/jump-to-media-page.html')));
+assert.match(read('docs/POPUP.md'), /normalised offset/);
+
+// Exercise the popup controller with a small dependency-free browser API/DOM harness.
+function makePopupHarness({ url = 'https://example.test/article', initialState = null } = {}) {
+    const ids = ['pageState', 'toggleGallery', 'launcherVisible', 'launcherPosition', 'mediaSummary', 'message'];
+    const elements = new Map(ids.map((id) => [id, {
+        id, textContent: '', disabled: false, checked: false, value: '', hidden: false,
+        listeners: new Map(),
+        addEventListener(type, handler) { this.listeners.set(type, handler); }
+    }]));
+    let state = initialState || {
+        active: false, launcherEnabled: true, launcherVisible: true,
+        launcherPosition: { edge: 'bottom', offset: 1 }, scanComplete: true,
+        counts: { total: 12, images: 9, videos: 3 }
+    };
+    const runtimeListeners = [];
+    const actions = [];
+    const chromeApi = {
+        runtime: {
+            lastError: null,
+            onMessage: { addListener(handler) { runtimeListeners.push(handler); } }
+        },
+        tabs: {
+            query(_query, callback) { callback(url ? [{ id: 42, url }] : []); },
+            sendMessage(tabId, payload, callback) {
+                actions.push({ tabId, payload });
+                if (payload.type === 'via-gallery:popup:get-state') {
+                    callback({ ok: true, state });
+                    return;
+                }
+                if (payload.type === 'via-gallery:popup:toggle') state = { ...state, active: !state.active };
+                if (payload.type === 'via-gallery:popup:set-launcher-visible') {
+                    state = { ...state, launcherEnabled: payload.visible, launcherVisible: payload.visible };
+                }
+                if (payload.type === 'via-gallery:popup:set-launcher-position') {
+                    state = { ...state, launcherPosition: payload.position };
+                }
+                callback({ ok: true, state });
+            }
+        }
+    };
+    vm.runInNewContext(popupJs, {
+        document: { getElementById: (id) => elements.get(id) },
+        chrome: chromeApi,
+        Number, Object, String, Promise, Error, RegExp, Math, setTimeout, clearTimeout
+    }, { filename: 'popup.js test harness' });
+    return { elements, actions, runtimeListeners, getState: () => state };
+}
+
+const popupHarness = makePopupHarness();
+await new Promise((resolve) => setImmediate(resolve));
+const popupElements = popupHarness.elements;
+assert.equal(popupElements.get('toggleGallery').textContent, 'Launch Gallery Mode');
+assert.equal(popupElements.get('pageState').textContent, 'Gallery Mode is closed');
+assert.equal(popupElements.get('mediaSummary').textContent, '12 items · 9 images · 3 videos');
+assert.equal(popupElements.get('launcherVisible').checked, true);
+assert.equal(popupElements.get('launcherPosition').value, 'bottom-right');
+await popupElements.get('toggleGallery').listeners.get('click')();
+assert.equal(popupHarness.getState().active, true);
+assert.equal(popupElements.get('toggleGallery').textContent, 'Exit Gallery Mode');
+popupElements.get('launcherVisible').checked = false;
+await popupElements.get('launcherVisible').listeners.get('change')();
+await new Promise((resolve) => setImmediate(resolve));
+assert.equal(popupHarness.getState().launcherEnabled, false, 'popup visibility control updates the persistent launcher preference');
+popupElements.get('launcherPosition').value = 'top-centre';
+await popupElements.get('launcherPosition').listeners.get('change')();
+await new Promise((resolve) => setImmediate(resolve));
+assert.deepEqual(JSON.parse(JSON.stringify(popupHarness.getState().launcherPosition)), { edge: 'top', offset: 0.5 });
+const expectedPopupPositions = {
+    'top-left': { edge: 'top', offset: 0 },
+    'top-centre': { edge: 'top', offset: 0.5 },
+    'top-right': { edge: 'top', offset: 1 },
+    'right-centre': { edge: 'right', offset: 0.5 },
+    'bottom-right': { edge: 'bottom', offset: 1 },
+    'bottom-centre': { edge: 'bottom', offset: 0.5 },
+    'bottom-left': { edge: 'bottom', offset: 0 },
+    'left-centre': { edge: 'left', offset: 0.5 }
+};
+for (const [preset, expected] of Object.entries(expectedPopupPositions)) {
+    popupElements.get('launcherPosition').value = preset;
+    popupElements.get('launcherPosition').listeners.get('change')();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(JSON.parse(JSON.stringify(popupHarness.getState().launcherPosition)), expected, `Popup preset ${preset} maps to the correct viewport edge and offset`);
+}
+popupHarness.runtimeListeners[0]({
+    type: 'via-gallery:popup-state',
+    state: { ...popupHarness.getState(), active: false, scanComplete: true, counts: { total: 0, images: 0, videos: 0 } }
+}, { tab: { id: 42 } });
+assert.equal(popupElements.get('toggleGallery').textContent, 'Launch Gallery Mode', 'popup state follows a live content-script update');
+assert.equal(popupElements.get('mediaSummary').textContent, 'No supported media found on this page.');
+
+const customPopupHarness = makePopupHarness({
+    initialState: {
+        active: false, launcherEnabled: true, launcherVisible: true,
+        launcherPosition: { edge: 'left', offset: 0.37 }, scanComplete: false,
+        counts: { total: 0, images: 0, videos: 0 }
+    }
+});
+await new Promise((resolve) => setImmediate(resolve));
+assert.equal(customPopupHarness.elements.get('launcherPosition').value, 'custom');
+assert.equal(customPopupHarness.elements.get('mediaSummary').textContent, 'Scanning this page…');
+
+const restrictedPopupHarness = makePopupHarness({ url: 'chrome://extensions' });
+await new Promise((resolve) => setImmediate(resolve));
+assert.equal(restrictedPopupHarness.elements.get('toggleGallery').disabled, true);
+assert.equal(restrictedPopupHarness.elements.get('pageState').textContent, 'Not available on this page');
+assert.match(restrictedPopupHarness.elements.get('message').textContent, /HTTP and HTTPS/);
+
+console.log('Passed Gallery Mode v1.3.7 regression checks: core compatibility, canonical identity, metadata-driven builds, popup and launcher state, storage continuity, and documentation integrity.');
 

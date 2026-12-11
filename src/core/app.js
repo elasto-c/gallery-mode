@@ -41,9 +41,25 @@ async function initViaGallery(adapter) {
     host.style.colorScheme = initialResolvedTheme;
 
     (document.documentElement || document.body).appendChild(host);
+    // Keep the isolated UI mount stable if a host-page widget replaces a large
+    // DOM subtree. The host is restored at the next safe launch or observer turn.
+    function ensureHostAttached() {
+        if (host.isConnected) return true;
+        const root = document.documentElement;
+        if (!root) return false;
+        root.appendChild(host);
+        return host.isConnected;
+    }
+
+    host.addEventListener('click', (event) => {
+        // Keep Gallery Mode controls from bubbling into page-level delegated
+        // click handlers (for example, embedded chatbot launchers and cards).
+        event.stopPropagation();
+    });
 
     const $ = (id) => shadow.getElementById(id);
     const launcher = $('launcher');
+    const safeAreaProbe = $('safeAreaProbe');
     const app = $('app');
     const gridTab = $('gridTab');
     const detailsTab = $('detailsTab');
@@ -78,6 +94,8 @@ async function initViaGallery(adapter) {
     let themePreferenceChanged = false;
     let sourceHighlightTimer = 0;
     let sourceHighlightCleanup = null;
+    let launcherDrag = null;
+    let suppressLauncherClick = false;
 
     function applyTheme() {
         const resolved = state.themePreference === 'system'
@@ -360,8 +378,10 @@ async function initViaGallery(adapter) {
         });
 
         if (isFullScan) cleanupDetachedRecordElements();
+        state.scanComplete = true;
         updateLauncher();
         if (state.isOpen) renderCurrentView();
+        notifyPopupState();
     }
 
     function scheduleScan(elements = null) {
@@ -383,12 +403,13 @@ async function initViaGallery(adapter) {
     }
 
     function savePreferences() {
-        if (typeof adapter.savePreferences !== 'function') return;
+        if (typeof adapter.savePreferences !== 'function') return Promise.resolve(false);
         const snapshot = preferenceSnapshot(state);
         preferenceWriteQueue = preferenceWriteQueue
             .catch(() => {})
             .then(() => adapter.savePreferences(snapshot))
-            .catch(() => {});
+            .catch(() => false);
+        return preferenceWriteQueue;
     }
 
     function schedulePreferenceSave(immediate = false) {
@@ -426,8 +447,193 @@ async function initViaGallery(adapter) {
         updateDimensionAvailabilityNote(collection);
     }
 
+    const launcherPresetPositions = {
+        'top-left': { edge: 'top', offset: 0 },
+        'top-centre': { edge: 'top', offset: 0.5 },
+        'top-right': { edge: 'top', offset: 1 },
+        'right-centre': { edge: 'right', offset: 0.5 },
+        'bottom-right': { edge: 'bottom', offset: 1 },
+        'bottom-centre': { edge: 'bottom', offset: 0.5 },
+        'bottom-left': { edge: 'bottom', offset: 0 },
+        'left-centre': { edge: 'left', offset: 0.5 }
+    };
+
+    function launcherSafeInsets() {
+        const computed = window.getComputedStyle && safeAreaProbe ? window.getComputedStyle(safeAreaProbe) : null;
+        const read = (property) => {
+            const value = Number.parseFloat(computed?.[property] || '0');
+            return Number.isFinite(value) && value > 0 ? value : 0;
+        };
+        return { top: read('paddingTop'), right: read('paddingRight'), bottom: read('paddingBottom'), left: read('paddingLeft') };
+    }
+
+    function launcherBounds() {
+        const insets = launcherSafeInsets();
+        const width = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 1);
+        const height = Math.max(1, window.innerHeight || document.documentElement.clientHeight || 1);
+        const size = launcher.offsetWidth || 50;
+        const marginX = 16;
+        const marginTop = 16;
+        const marginBottom = 18;
+        const minX = Math.min(Math.max(0, width - size), marginX + insets.left);
+        const maxX = Math.max(minX, width - size - marginX - insets.right);
+        const minY = Math.min(Math.max(0, height - size), marginTop + insets.top);
+        const maxY = Math.max(minY, height - size - marginBottom - insets.bottom);
+        return { minX, maxX, minY, maxY, size, width, height };
+    }
+
+    function launcherPresetName(position = state.launcherPosition) {
+        let nearest = 'custom';
+        let distance = Infinity;
+        Object.entries(launcherPresetPositions).forEach(([name, preset]) => {
+            if (preset.edge !== position.edge) return;
+            const currentDistance = Math.abs(preset.offset - position.offset);
+            if (currentDistance < distance) { distance = currentDistance; nearest = name; }
+        });
+        return distance <= 0.035 ? nearest : 'custom';
+    }
+
+    function applyLauncherPosition(position = state.launcherPosition) {
+        const normalized = normalizeLauncherPosition(position);
+        const bounds = launcherBounds();
+        let x = bounds.maxX;
+        let y = bounds.maxY;
+        if (normalized.edge === 'top' || normalized.edge === 'bottom') {
+            x = bounds.minX + (bounds.maxX - bounds.minX) * normalized.offset;
+            y = normalized.edge === 'top' ? bounds.minY : bounds.maxY;
+        } else {
+            x = normalized.edge === 'left' ? bounds.minX : bounds.maxX;
+            y = bounds.minY + (bounds.maxY - bounds.minY) * normalized.offset;
+        }
+        launcher.style.left = `${Math.round(x)}px`;
+        launcher.style.top = `${Math.round(y)}px`;
+        launcher.style.right = 'auto';
+        launcher.style.bottom = 'auto';
+    }
+
     function updateLauncher() {
-        launcher.hidden = !adapter.showFloatingLauncher || state.isOpen || state.records.length === 0;
+        launcher.hidden = !adapter.showFloatingLauncher || !state.launcherVisible || state.isOpen || state.records.length === 0;
+    }
+
+    function popupStateSnapshot() {
+        const collection = collectionRecords();
+        const images = collection.reduce((count, record) => count + (record.type === 'image' ? 1 : 0), 0);
+        const videos = collection.length - images;
+        return {
+            active: state.isOpen,
+            launcherEnabled: state.launcherVisible,
+            launcherVisible: !launcher.hidden,
+            launcherPosition: { ...state.launcherPosition },
+            scanComplete: state.scanComplete,
+            counts: { total: collection.length, images, videos }
+        };
+    }
+
+    function notifyPopupState() {
+        if (typeof adapter.notifyPopupState !== 'function') return;
+        try { adapter.notifyPopupState(popupStateSnapshot()); } catch (_) { /* Popup state is supplementary to the page UI. */ }
+    }
+
+    function setLauncherVisible(visible) {
+        state.launcherVisible = visible === true;
+        updateLauncher();
+        return savePreferences().then(() => {
+            notifyPopupState();
+            return popupStateSnapshot();
+        });
+    }
+
+    function setLauncherPosition(position) {
+        state.launcherPosition = normalizeLauncherPosition(position);
+        applyLauncherPosition();
+        return savePreferences().then(() => {
+            notifyPopupState();
+            return popupStateSnapshot();
+        });
+    }
+
+    function finalizeLauncherDrag(event) {
+        if (!launcherDrag || (event && event.pointerId !== launcherDrag.pointerId)) return;
+        const drag = launcherDrag;
+        launcherDrag = null;
+        launcher.classList.remove('is-dragging');
+        try { if (launcher.hasPointerCapture?.(drag.pointerId)) launcher.releasePointerCapture(drag.pointerId); } catch (_) { /* Pointer may already be released. */ }
+        if (!drag.moved) return;
+        const bounds = launcherBounds();
+        const rect = launcher.getBoundingClientRect();
+        const x = Math.max(bounds.minX, Math.min(bounds.maxX, rect.left));
+        const y = Math.max(bounds.minY, Math.min(bounds.maxY, rect.top));
+        const distances = [
+            ['left', x - bounds.minX],
+            ['right', bounds.maxX - x],
+            ['top', y - bounds.minY],
+            ['bottom', bounds.maxY - y]
+        ].sort((a, b) => a[1] - b[1]);
+        const edge = distances[0][0];
+        const offset = edge === 'top' || edge === 'bottom'
+            ? (bounds.maxX === bounds.minX ? 0.5 : (x - bounds.minX) / (bounds.maxX - bounds.minX))
+            : (bounds.maxY === bounds.minY ? 0.5 : (y - bounds.minY) / (bounds.maxY - bounds.minY));
+        state.launcherPosition = normalizeLauncherPosition({ edge, offset });
+        applyLauncherPosition();
+        suppressLauncherClick = true;
+        window.setTimeout(() => { suppressLauncherClick = false; }, 250);
+        schedulePreferenceSave(true);
+        notifyPopupState();
+    }
+
+    function handleLauncherPointerDown(event) {
+        if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return;
+        if (state.isOpen || launcher.hidden) return;
+        const rect = launcher.getBoundingClientRect();
+        launcherDrag = {
+            pointerId: event.pointerId,
+            startX: event.clientX,
+            startY: event.clientY,
+            startLeft: rect.left,
+            startTop: rect.top,
+            moved: false
+        };
+        try { launcher.setPointerCapture(event.pointerId); } catch (_) { /* Window-level pointer events still provide a safe fallback. */ }
+        event.stopPropagation();
+    }
+
+    function handleLauncherPointerMove(event) {
+        if (!launcherDrag || event.pointerId !== launcherDrag.pointerId) return;
+        const dx = event.clientX - launcherDrag.startX;
+        const dy = event.clientY - launcherDrag.startY;
+        if (!launcherDrag.moved && Math.hypot(dx, dy) >= 6) {
+            launcherDrag.moved = true;
+            launcher.classList.add('is-dragging');
+        }
+        if (!launcherDrag.moved) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const bounds = launcherBounds();
+        const x = Math.max(bounds.minX, Math.min(bounds.maxX, launcherDrag.startLeft + dx));
+        const y = Math.max(bounds.minY, Math.min(bounds.maxY, launcherDrag.startTop + dy));
+        launcher.style.left = `${Math.round(x)}px`;
+        launcher.style.top = `${Math.round(y)}px`;
+        launcher.style.right = 'auto';
+        launcher.style.bottom = 'auto';
+    }
+
+    function handleLauncherPointerUp(event) {
+        if (!launcherDrag || event.pointerId !== launcherDrag.pointerId) return;
+        if (launcherDrag.moved) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+        finalizeLauncherDrag(event);
+    }
+
+    function handleLauncherPointerCancel(event) {
+        if (!launcherDrag || event.pointerId !== launcherDrag.pointerId) return;
+        if (launcherDrag.moved) finalizeLauncherDrag(event);
+        else {
+            launcherDrag = null;
+            launcher.classList.remove('is-dragging');
+            applyLauncherPosition();
+        }
     }
 
     function setOverflowLocked(locked) {
@@ -512,7 +718,7 @@ async function initViaGallery(adapter) {
     }
 
     function openGallery(fromHistory = false) {
-        if (state.isOpen) return;
+        if (state.isOpen || !ensureHostAttached()) return;
         state.restoreFocusElement = shadow.activeElement || document.activeElement;
         scanMedia();
         state.historyEntryActive = fromHistory === true ? true : pushOverlayHistory();
@@ -529,9 +735,10 @@ async function initViaGallery(adapter) {
         updateLauncher();
         $('galleryPanel').scrollTop = 0;
         focusElement(gridTab);
+        notifyPopupState();
     }
 
-    function closeGallery(fromPopState = false) {
+    function closeGallery(fromPopState = false, afterPageRestore = null) {
         const shouldReturnToPage = !fromPopState && state.historyEntryActive;
         state.historyEntryActive = false;
         state.isOpen = false;
@@ -572,8 +779,28 @@ async function initViaGallery(adapter) {
             focusElement(launcher);
         }
         if (shouldReturnToPage) {
-            try { history.back(); } catch (_) { /* Gallery is already closed if history navigation is unavailable. */ }
+            let callbackCalled = false;
+            let fallbackTimer = 0;
+            const finishPageRestore = () => {
+                if (callbackCalled) return;
+                callbackCalled = true;
+                window.clearTimeout(fallbackTimer);
+                window.removeEventListener('popstate', finishPageRestore);
+                if (typeof afterPageRestore === 'function') afterPageRestore();
+            };
+            if (typeof afterPageRestore === 'function') {
+                window.addEventListener('popstate', finishPageRestore, { once: true });
+                fallbackTimer = window.setTimeout(finishPageRestore, 500);
+            }
+            try { history.back(); }
+            catch (_) {
+                // Gallery is already closed if history navigation is unavailable.
+                if (typeof afterPageRestore === 'function') finishPageRestore();
+            }
+        } else if (typeof afterPageRestore === 'function') {
+            afterPageRestore();
         }
+        notifyPopupState();
     }
 
     function setActiveTab(tab) {
@@ -856,22 +1083,28 @@ async function initViaGallery(adapter) {
         viewerLocate.setAttribute('aria-label', available ? 'Find on page' : 'Original webpage element unavailable');
     }
 
-    function locateCurrentMedia() {
+    function locateCurrentMedia(event) {
+        event?.preventDefault?.();
+        event?.stopPropagation?.();
         const element = currentViewerRecord()?.element;
         if (!element || !element.isConnected || typeof element.scrollIntoView !== 'function') {
             viewerLocate.disabled = true;
             showToast('The original webpage element is no longer available.');
             return;
         }
-        closeGallery();
-        const reveal = () => {
-            if (!element.isConnected) return;
-            try { element.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' }); }
-            catch (_) { try { element.scrollIntoView(); } catch (_) { /* The page may be changing. */ } }
-            highlightPageElement(element);
+        const revealAfterRestore = () => {
+            const schedule = window.requestAnimationFrame || ((callback) => window.setTimeout(callback, 16));
+            schedule(() => schedule(() => {
+                // Never fall back to the document or an ancestor when the exact
+                // discovered source has disappeared during host-page navigation.
+                if (!element.isConnected || typeof element.scrollIntoView !== 'function') return;
+                try { element.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' }); }
+                catch (_) { try { element.scrollIntoView(); } catch (_) { /* The page may be changing. */ } }
+                highlightPageElement(element);
+            }));
         };
-        const schedule = window.requestAnimationFrame || ((callback) => window.setTimeout(callback, 16));
-        schedule(() => schedule(reveal));
+        clearSourceHighlight();
+        closeGallery(false, revealAfterRestore);
     }
 
     function createMasonryColumn(index) {
@@ -1851,7 +2084,28 @@ async function initViaGallery(adapter) {
         viewerStage.classList.remove('is-panning');
     }
 
-    launcher.addEventListener('click', () => openGallery());
+    applyLauncherPosition();
+    launcher.addEventListener('pointerdown', handleLauncherPointerDown);
+    launcher.addEventListener('pointermove', handleLauncherPointerMove, { passive: false });
+    launcher.addEventListener('pointerup', handleLauncherPointerUp);
+    launcher.addEventListener('pointercancel', handleLauncherPointerCancel);
+    launcher.addEventListener('lostpointercapture', handleLauncherPointerCancel);
+    launcher.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (suppressLauncherClick) { suppressLauncherClick = false; return; }
+        openGallery();
+        notifyPopupState();
+    });
+    window.addEventListener('resize', () => {
+        if (!launcherDrag || !launcherDrag.moved) applyLauncherPosition();
+        else {
+            const bounds = launcherBounds();
+            const rect = launcher.getBoundingClientRect();
+            launcher.style.left = `${Math.round(Math.max(bounds.minX, Math.min(bounds.maxX, rect.left)))}px`;
+            launcher.style.top = `${Math.round(Math.max(bounds.minY, Math.min(bounds.maxY, rect.top)))}px`;
+        }
+    }, { passive: true });
     appClose.addEventListener('click', () => closeGallery());
     themeModeSelect.addEventListener('change', (event) => setThemePreference(event.target.value));
     gridTab.addEventListener('click', () => setActiveTab('grid'));
@@ -2027,6 +2281,7 @@ async function initViaGallery(adapter) {
     }
 
     state.observer = new MutationObserver((mutations) => {
+        if (!host.isConnected && document.documentElement) ensureHostAttached();
         const relevantElements = new Set();
         const removedNodes = [];
         mutations.forEach((mutation) => {
@@ -2050,9 +2305,16 @@ async function initViaGallery(adapter) {
         ]
     });
 
-    adapter.registerEntryPoint(() => {
-        if (state.isOpen) closeGallery();
-        else openGallery();
+    adapter.registerEntryPoint({
+        toggle() {
+            if (state.isOpen) closeGallery();
+            else openGallery();
+            notifyPopupState();
+            return popupStateSnapshot();
+        },
+        getState: popupStateSnapshot,
+        setLauncherVisible,
+        setLauncherPosition
     });
 
     document.addEventListener('load', (event) => {

@@ -1,6 +1,6 @@
 # Privacy
 
-This document describes the behaviour visible in the Gallery Mode 1.3.6 source project. It is a technical privacy explanation, not a substitute for any additional legal or store-specific policy the project owner may need before publication.
+This document describes the behaviour visible in the Gallery Mode 1.3.7 source project. It is a technical privacy explanation, not a substitute for any additional legal or store-specific policy the project owner may need before publication.
 
 ## What the application accesses
 
@@ -25,7 +25,7 @@ Gallery Mode stores a limited set of user-selected preferences locally in the re
 - The userscript uses userscript-manager value storage (`GM_getValue` / `GM_setValue`, with supported modern API fallbacks).
 - The Chromium extension uses `chrome.storage.local`.
 
-The stored preferences include grid playback, filter preferences, masonry density and theme preferences. Theme selection is stored separately by normalized site origin (scheme, host and port). Existing storage namespaces retain the `via-gallery` prefix for continuity across the rebranding.
+The stored preferences include grid playback, filter preferences, masonry density, launcher visibility and its edge-relative position, and theme preferences. Theme selection is stored separately by normalized site origin (scheme, host and port). Existing storage namespaces retain the `via-gallery` prefix for continuity across the rebranding.
 
 The application does not persist the discovered media collection, page contents, media source URLs or browsing history as Gallery Mode preference data. It does not use webpage `localStorage` for preference persistence.
 
@@ -34,14 +34,14 @@ The application does not persist the discovered media collection, page contents,
 The userscript matches HTTP and HTTPS pages and requests grants for media downloads, preference storage, its optional manager menu command and cross-origin WebP header inspection. The Chromium extension uses:
 
 - `downloads` to initiate user-requested media downloads.
-- `storage` to store local preferences.
+- `storage` to store local preferences, including launcher visibility and edge-relative position.
 - `*://*/*` host access so its content script can operate on arbitrary HTTP(S) pages and its service worker can inspect cross-origin WebP headers.
 
 The extension's broad host access is required by its intended operation across arbitrary webpages. See [the permission explanation](docs/PERMISSIONS.md).
 
 ## Data sharing and retention
 
-The source project contains no feature that sends webpage text, discovered media lists, preference values or browsing history to the project maintainer or a third-party analytics service. Preferences remain in the userscript manager's storage or the browser extension's local storage. Clearing/uninstalling the userscript manager's data or extension data is governed by the relevant host application's behaviour.
+The extension popup reads only the active tab state exposed by the installed content script (Gallery Mode open/closed state, launcher controls and aggregate media counts). It does not send those values to a Gallery Mode server. The source project contains no feature that sends webpage text, discovered media lists, preference values or browsing history to the project maintainer or a third-party analytics service. Preferences remain in the userscript manager's storage or the browser extension's local storage. Clearing/uninstalling the userscript manager's data or extension data is governed by the relevant host application's behaviour.
 
 A user-requested media download necessarily contacts or opens the original media URL. The remote host may receive ordinary request information as part of serving that resource; Gallery Mode does not control the host's logging or retention practices.
 

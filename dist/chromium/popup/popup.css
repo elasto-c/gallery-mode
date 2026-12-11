@@ -1,0 +1,52 @@
+:root {
+  color-scheme: light dark;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  --bg: #fbfbfa;
+  --surface: #fff;
+  --text: #202124;
+  --muted: #70757a;
+  --border: #e7e8e6;
+  --accent: #25282b;
+  --accent-text: #fff;
+  --focus: #315f92;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #181c1f;
+    --surface: #22282d;
+    --text: #eff2f4;
+    --muted: #aab2b8;
+    --border: #394149;
+    --accent: #e0e6eb;
+    --accent-text: #20262b;
+    --focus: #9bc8f3;
+  }
+}
+* { box-sizing: border-box; }
+body { width: 292px; margin: 0; color: var(--text); background: var(--bg); font-size: 13px; }
+button, select, input { font: inherit; }
+.popup { padding: 13px 14px 12px; }
+.identity { display: flex; align-items: center; gap: 9px; margin-bottom: 11px; }
+.identity img { flex: 0 0 auto; border-radius: 5px; }
+.identity-copy { min-width: 0; display: grid; gap: 1px; }
+.identity-copy strong { font-size: 13px; font-weight: 650; letter-spacing: -.01em; }
+.identity-copy span { color: var(--muted); font-size: 11px; }
+.primary-action { width: 100%; min-height: 38px; padding: 8px 12px; border: 1px solid transparent; border-radius: 7px; color: var(--accent-text); background: var(--accent); font-weight: 600; cursor: pointer; }
+.primary-action:disabled { opacity: .48; cursor: default; }
+.launcher-controls { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.launcher-controls h2 { margin: 0 0 9px; font-size: 12px; font-weight: 650; }
+.visibility-control, .position-control { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 31px; }
+.visibility-control { font-weight: 520; }
+.visibility-control input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.position-control span { color: var(--muted); }
+.position-control select { width: 132px; min-height: 29px; padding: 4px 25px 4px 8px; border: 1px solid var(--border); border-radius: 6px; color: var(--text); background: var(--surface); }
+.hint { margin: 4px 0 0; color: var(--muted); font-size: 11px; line-height: 1.35; }
+.media-summary { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); color: var(--muted); font-size: 11px; line-height: 1.4; }
+.message { margin: 8px 0 0; color: var(--muted); font-size: 11px; line-height: 1.35; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (forced-colors: active) {
+  .primary-action { border: 1px solid ButtonText; }
+  .position-control select { border-color: ButtonText; }
+}

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.7 — Extension popup, launcher positioning and interaction hardening
+
+- Adds a compact Chromium extension popup for current-tab launch/exit, launcher visibility and preset positions, plus live discovered-media counts.
+- Makes the in-page launcher draggable around the viewport perimeter and persists preset or custom edge-relative positions through the existing preference storage.
+- Adds a popup recovery path for hidden launchers while keeping the Grid/Details close control independently fixed.
+- Hardens the isolated host mount and click boundary for complex interactive pages; makes Find on page wait for the gallery's history restoration before scrolling to the original connected element.
+- Refines the viewer target icon's cardinal marks and uses a more subtle dark-toned top gradient in both appearance themes.
+- Adds the MIT license and preserves separate third-party licensing obligations.
+
 Release notes for Gallery Mode and its predecessor, Via Gallery. Historical entries retain the product name and context used at the time of each release.
 
 ## 1.3.6 — Gallery Mode identity and documentation architecture

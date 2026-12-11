@@ -153,16 +153,40 @@ function createChromiumAdapter() {
         saveSiteTheme: saveChromiumSiteTheme,
         target: 'chromium',
         showFloatingLauncher: true,
-        registerEntryPoint(onToggle) {
+        registerEntryPoint(handlers) {
             if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.onMessage) return;
+            const actions = {
+                'via-gallery:popup:get-state': () => handlers.getState(),
+                'via-gallery:popup:toggle': () => handlers.toggle(),
+                'via-gallery:popup:set-launcher-visible': (message) => handlers.setLauncherVisible(message.visible),
+                'via-gallery:popup:set-launcher-position': (message) => handlers.setLauncherPosition(message.position)
+            };
             chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-                if (!message || message.type !== 'via-gallery:toggle') return;
-                if (sender?.id && chrome.runtime?.id && sender.id !== chrome.runtime.id) return;
-                onToggle();
-                if (typeof sendResponse === 'function') {
-                    sendResponse({ ok: true });
+                if (!message || typeof actions[message.type] !== 'function') return false;
+                if (!sender?.id || sender.id !== chrome.runtime?.id) return false;
+                let result;
+                try {
+                    result = actions[message.type](message);
+                } catch (error) {
+                    sendResponse({ ok: false, error: error?.message || 'Gallery Mode action failed.' });
+                    return false;
                 }
+                if (result && typeof result.then === 'function') {
+                    result.then((snapshot) => sendResponse({ ok: true, state: snapshot }))
+                        .catch((error) => sendResponse({ ok: false, error: error?.message || 'Gallery Mode action failed.' }));
+                    return true;
+                }
+                sendResponse({ ok: true, state: result });
+                return false;
             });
+        },
+        notifyPopupState(snapshot) {
+            if (typeof chrome === 'undefined' || !chrome.runtime || typeof chrome.runtime.sendMessage !== 'function') return;
+            try {
+                chrome.runtime.sendMessage({ type: 'via-gallery:popup-state', state: snapshot }, () => {
+                    void chrome.runtime?.lastError;
+                });
+            } catch (_) { /* The popup may be closed or the extension context may be stopping. */ }
         },
         downloadMedia(url, filename, showToast) {
             if (/^(blob:|data:)/i.test(url)) {

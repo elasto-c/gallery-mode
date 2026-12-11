@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gallery Mode</title>
+  <link rel="stylesheet" href="popup.css">
+  <script src="popup.js" defer></script>
+</head>
+<body>
+  <main class="popup" aria-live="off">
+    <header class="identity">
+      <img src="../icons/icon-32.png" width="24" height="24" alt="">
+      <div class="identity-copy">
+        <strong>Gallery Mode</strong>
+        <span id="pageState">Checking this page…</span>
+      </div>
+    </header>
+
+    <button class="primary-action" id="toggleGallery" type="button" disabled>Checking page…</button>
+
+    <section class="launcher-controls" aria-labelledby="launcherHeading">
+      <h2 id="launcherHeading">In-page launcher</h2>
+      <label class="visibility-control" for="launcherVisible">
+        <span>Show in-page launcher</span>
+        <input id="launcherVisible" type="checkbox" disabled>
+      </label>
+      <label class="position-control" for="launcherPosition">
+        <span>Position</span>
+        <select id="launcherPosition" disabled>
+          <option value="top-left">Top left</option>
+          <option value="top-centre">Top centre</option>
+          <option value="top-right">Top right</option>
+          <option value="right-centre">Right centre</option>
+          <option value="bottom-right">Bottom right</option>
+          <option value="bottom-centre">Bottom centre</option>
+          <option value="bottom-left">Bottom left</option>
+          <option value="left-centre">Left centre</option>
+          <option value="custom" disabled>Custom</option>
+        </select>
+      </label>
+      <p class="hint">Shown when media is found and the gallery is closed. Drag to customise.</p>
+    </section>
+
+    <footer class="media-summary" id="mediaSummary" aria-live="polite">Checking page media…</footer>
+    <p class="message" id="message" role="status" hidden></p>
+  </main>
+</body>
+</html>
