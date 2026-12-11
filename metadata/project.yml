@@ -1,0 +1,41 @@
+project:
+  name: "Gallery Mode"
+  slug: "gallery-mode"
+  version: "1.3.6"
+  literal_name: "Gallery Mode"
+  github_repo_name: "gallery-mode"
+  github_description: "Browse images and videos from any webpage in a clean, immersive gallery."
+  chrome_store_name: "Gallery Mode"
+  chrome_store_tagline: "Turn any webpage into a gallery of images and videos."
+  userscript_description: "Turn any webpage into a gallery of images and videos."
+  extension_description: "Turn any webpage into a gallery of images and videos."
+  license_status: "undecided"
+  purpose: >
+    Bring the images and videos found on a webpage together in one place for
+    convenient browsing.
+  description: >
+    Gallery Mode brings the visual media found on a webpage together in one
+    place, letting you browse images, animated GIFs, animated WebP images and
+    videos without navigating the original page's layout. Explore media in a
+    clean gallery, open individual items in an immersive viewer, move between
+    them, and download the ones you want to keep.
+  media:
+    - images
+    - animated-gif
+    - animated-webp
+    - video
+  platforms:
+    - userscript
+    - chromium-extension
+  distribution:
+    source: "GitHub"
+    releases: "GitHub Releases"
+  repository_files:
+    - README.md
+    - CHANGELOG.md
+    - CONTRIBUTING.md
+    - PRIVACY.md
+    # LICENSE is intentionally absent until the project owner selects one.
+    - metadata/
+    - docs/
+    - screenshots/

@@ -21,7 +21,7 @@ const coreForTests = [
     'src/core/grid.js',
     'src/core/viewer.js'
 ].map(read).join('\n\n');
-vm.runInContext(coreForTests, context, { filename: 'Via Gallery core test context' });
+vm.runInContext(coreForTests, context, { filename: 'Gallery Mode core test context' });
 const stateRef = vm.runInContext('state', context);
 
 function makeElement(position, connected = true) {
@@ -361,6 +361,17 @@ const chromiumAdapter = read('src/adapters/chromium.js');
 const manifestTemplate = JSON.parse(read('src/extension/manifest.template.json'));
 const build = read('build.mjs');
 const readme = read('README.md');
+const changelog = read('CHANGELOG.md');
+const contributing = read('CONTRIBUTING.md');
+const privacy = read('PRIVACY.md');
+const projectMetadata = read('metadata/project.yml');
+const githubMetadata = read('metadata/github.md');
+const storeMetadata = read('metadata/chrome-web-store.md');
+const architectureDocs = read('docs/ARCHITECTURE.md');
+const distributionDocs = read('docs/DISTRIBUTION.md');
+const permissionsDocs = read('docs/PERMISSIONS.md');
+const screenshotsPlaceholder = read('screenshots/README.md');
+const featuresDocs = read('docs/FEATURES.md');
 
 assert.match(app, /await Promise\.allSettled\(/, 'preferences must load before UI construction');
 assert.ok(app.indexOf('await Promise.allSettled(') < app.indexOf('document.createElement(\'div\')'), 'theme and preferences resolve before the host becomes visible');
@@ -416,7 +427,8 @@ assert.doesNotMatch(chromiumAdapter, /localStorage/);
 assert.match(build, /GM_getValue/);
 assert.match(build, /GM_setValue/);
 assert.match(build, /storage/);
-assert.match(readme, /1\.3\.4/);
+assert.match(changelog, /## 1\.3\.4/);
+assert.match(changelog, /## 1\.0\.0/);
 assert.match(readme, /masonry density/i);
 assert.match(readme, /remember.*preferences|persistent preferences/i);
 
@@ -428,7 +440,7 @@ assert.match(app, /statUnknownOrientation/);
 assert.match(template, /role="group" aria-labelledby="compositionHeading"/);
 for (const id of ['statPortrait', 'statLandscape', 'statSquare', 'statUnknownOrientation']) assert.match(template, new RegExp(`id="${id}"`));
 assert.match(template, /counts use the current collection/i);
-assert.match(template, /class="launcher app-close"[^>]*aria-label="Close Via Gallery"/);
+assert.match(template, /class="launcher app-close"[^>]*aria-label="Close Gallery Mode"/);
 assert.match(template, /\.app-close\s*\{[^}]*position:\s*absolute[^}]*right:\s*max\(16px,\s*env\(safe-area-inset-right\)\)[^}]*bottom:\s*max\(18px,\s*env\(safe-area-inset-bottom\)\)/);
 assert.match(app, /appClose\.addEventListener\('click', \(\) => closeGallery\(\)\)/);
 assert.match(template, /\.viewer-top\s*\{[^}]*column-gap:\s*7px/);
@@ -453,8 +465,8 @@ assert.match(userscriptAdapter, /function loadUserscriptSiteTheme/);
 assert.match(userscriptAdapter, /function saveUserscriptSiteTheme/);
 assert.match(chromiumAdapter, /function loadChromiumSiteTheme/);
 assert.match(chromiumAdapter, /function saveChromiumSiteTheme/);
-assert.match(readme, /per site origin|site-specific theme|per-site theme/i);
-assert.match(readme, /Collection composition/i);
+assert.match(readme, /separately for each site origin/i);
+assert.match(readme, /collection composition/i);
 
 
 
@@ -575,8 +587,56 @@ assert.match(viewerV135, /function classifyViewerWheelInput\(/);
 assert.match(templateV135, /\.viewer\.is-native-player-owner,[\s\S]*?touch-action: auto/);
 assert.match(templateV135, /\.viewer\.is-native-player-owner \.viewer-nav \{ pointer-events: none; \}/);
 
-assert.match(readme, /paused inline videos allow viewer navigation/i);
-assert.match(readme, /ordinary mouse-wheel events are left untouched/i);
+assert.match(featuresDocs, /paused inline video allows viewer navigation/i);
+assert.match(featuresDocs, /do not consistently identify physical wheel hardware/i);
 
-console.log('Passed Via Gallery v1.3.5 regression checks: existing v1.3.4 contracts, WebP prober initialization/failure safety, native video interaction ownership, fullscreen transitions, conservative touchpad-vs-wheel classification, and viewer event-arbitration integration.');
+// v1.3.6 identity continuity and documentation architecture.
+assert.match(projectMetadata, /name: "Gallery Mode"/);
+assert.match(projectMetadata, /slug: "gallery-mode"/);
+assert.match(projectMetadata, /version: "1\.3\.6"/);
+assert.match(projectMetadata, /license_status: "undecided"/);
+assert.match(projectMetadata, /Browse images and videos from any webpage in a clean, immersive gallery\./);
+assert.match(projectMetadata, /Turn any webpage into a gallery of images and videos\./);
+assert.match(read('package.json'), /"name": "gallery-mode"/);
+assert.match(read('package.json'), /"version": "1\.3\.6"/);
+assert.match(build, /dist\/gallery-mode\.user\.js/);
+assert.match(build, /project\.literalName/);
+assert.match(build, /metadata\/project\.yml/);
+assert.equal(manifestTemplate.name, 'Gallery Mode');
+assert.equal(manifestTemplate.short_name, 'Gallery Mode');
+assert.equal(manifestTemplate.description, 'Turn any webpage into a gallery of images and videos.');
+assert.match(read('src/adapters/userscript.js'), /Open Gallery Mode/);
+assert.match(template, /aria-label="Open Gallery Mode"/);
+assert.match(template, /aria-label="Gallery Mode"/);
+assert.match(template, /aria-label="Gallery Mode views"/);
+assert.match(changelog, /## 1\.3\.6 — Gallery Mode identity and documentation architecture/);
+assert.match(changelog, /## 1\.0\.0 — Initial image gallery/);
+assert.match(readme, /dist\/gallery-mode\.user\.js/);
+assert.doesNotMatch(readme, /dist\/via-gallery\.user\.js/);
+const generatedUserscript = read('dist/gallery-mode.user.js');
+const generatedManifest = JSON.parse(read('dist/chromium/manifest.json'));
+assert.match(generatedUserscript, /^\/\/ ==UserScript==\n\/\/ @name\s+Gallery Mode/m);
+assert.match(generatedUserscript, /@namespace\s+https:\/\/viayoo\.com\/userscripts\/via-gallery/);
+assert.doesNotMatch(generatedUserscript, /Via Gallery/);
+assert.equal(generatedManifest.name, 'Gallery Mode');
+assert.equal(generatedManifest.short_name, 'Gallery Mode');
+assert.equal(generatedManifest.version, '1.3.6');
+assert.equal(generatedManifest.action.default_title, 'Toggle Gallery Mode');
+assert.equal(fs.existsSync(path.join(root, 'dist/via-gallery.user.js')), false);
+for (const doc of [
+    'docs/ARCHITECTURE.md', 'docs/FEATURES.md', 'docs/BUILDING.md',
+    'docs/DISTRIBUTION.md', 'docs/PERMISSIONS.md', 'metadata/github.md',
+    'metadata/chrome-web-store.md', 'screenshots/README.md', 'CONTRIBUTING.md', 'PRIVACY.md'
+]) assert.ok(fs.existsSync(path.join(root, doc)), `Missing documentation file ${doc}`);
+assert.match(contributing, /npm run build[\s\S]*npm run validate[\s\S]*npm test/);
+assert.match(privacy, /does not include analytics, advertising, telemetry, crash reporting/);
+assert.match(privacy, /WebP/);
+assert.match(architectureDocs, /via-gallery\.preferences\.v1/);
+assert.match(distributionDocs, /stable legacy metadata identifier/);
+assert.match(permissionsDocs, /GM_xmlhttpRequest/);
+assert.match(githubMetadata, /no `LICENSE` file or licence selection was present/i);
+assert.match(storeMetadata, /Not yet established/);
+assert.match(screenshotsPlaceholder, /No screenshots or promotional artwork are included/);
+
+console.log('Passed Gallery Mode v1.3.6 regression checks: existing v1.3.5 contracts, canonical identity, metadata-driven builds, distribution naming, storage continuity and documentation architecture.');
 

@@ -6,7 +6,33 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
+const projectMetadataPath = path.join(__dirname, 'metadata', 'project.yml');
+const projectMetadataText = fs.readFileSync(projectMetadataPath, 'utf8');
+
+// project.yml deliberately uses a small, dependency-free YAML subset for its
+// scalar build fields. Keep quoted scalar values simple and validate them here.
+function readProjectScalar(key) {
+    const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const match = projectMetadataText.match(new RegExp(`^  ${escapedKey}: "([^"]*)"$`, 'm'));
+    if (!match) throw new Error(`metadata/project.yml is missing the quoted project.${key} value`);
+    return match[1];
+}
+
+const project = {
+    name: readProjectScalar('name'),
+    slug: readProjectScalar('slug'),
+    version: readProjectScalar('version'),
+    literalName: readProjectScalar('literal_name'),
+    githubDescription: readProjectScalar('github_description'),
+    chromeStoreName: readProjectScalar('chrome_store_name'),
+    chromeStoreTagline: readProjectScalar('chrome_store_tagline'),
+    userscriptDescription: readProjectScalar('userscript_description'),
+    extensionDescription: readProjectScalar('extension_description')
+};
 const version = pkg.version || '1.3.0';
+if (pkg.name !== project.slug) throw new Error(`package.json name (${pkg.name}) must match project slug (${project.slug})`);
+if (pkg.version !== project.version) throw new Error(`package.json version (${pkg.version}) must match metadata/project.yml (${project.version})`);
+if (pkg.description !== project.githubDescription) throw new Error('package.json description must match metadata/project.yml github_description');
 
 const coreFiles = [
     'src/core/constants.js',
@@ -39,10 +65,10 @@ const iconFiles = [
 ];
 
 const userscriptHeader = `// ==UserScript==
-// @name         Via Gallery
+// @name         ${project.literalName}
 // @namespace    https://viayoo.com/userscripts/via-gallery
 // @version      ${version}
-// @description  Browse the current webpage's images, GIFs, animated WebPs and videos with context-aware viewer controls.
+// @description  ${project.userscriptDescription}
 // @author       OpenAI
 // @match        *://*/*
 // @run-at       document-end
@@ -82,7 +108,8 @@ ${body}
 function buildUserscript() {
     const distDir = path.join(__dirname, 'dist');
     fs.mkdirSync(distDir, { recursive: true });
-    const outFile = path.join(distDir, 'via-gallery.user.js');
+    const outFile = path.join(distDir, 'gallery-mode.user.js');
+    fs.rmSync(path.join(distDir, 'via-gallery.user.js'), { force: true });
     const output = `${userscriptHeader}\n\n${bundleModules(userscriptFiles)}`;
     fs.writeFileSync(outFile, output, 'utf8');
     console.log(`Built ${path.relative(__dirname, outFile)} (v${version})`);
@@ -103,6 +130,10 @@ function buildChromium() {
     const manifestTemplatePath = path.join(__dirname, 'src', 'extension', 'manifest.template.json');
     const manifestObj = JSON.parse(fs.readFileSync(manifestTemplatePath, 'utf8'));
     manifestObj.version = version;
+    manifestObj.name = project.chromeStoreName;
+    manifestObj.short_name = project.chromeStoreName;
+    manifestObj.description = project.extensionDescription;
+    if (manifestObj.action) manifestObj.action.default_title = `Toggle ${project.name}`;
     const manifestOutFile = path.join(chromiumDir, 'manifest.json');
     fs.writeFileSync(manifestOutFile, `${JSON.stringify(manifestObj, null, 2)}\n`, 'utf8');
 
@@ -117,22 +148,25 @@ function buildChromium() {
 
 function validateBuild() {
     const errors = [];
-    const userscriptPath = path.join(__dirname, 'dist', 'via-gallery.user.js');
+    const userscriptPath = path.join(__dirname, 'dist', 'gallery-mode.user.js');
     const chromiumDir = path.join(__dirname, 'dist', 'chromium');
     const manifestPath = path.join(chromiumDir, 'manifest.json');
     const contentPath = path.join(chromiumDir, 'content.js');
     const swPath = path.join(chromiumDir, 'service-worker.js');
 
     if (!fs.existsSync(userscriptPath)) {
-        errors.push('Missing dist/via-gallery.user.js');
+        errors.push('Missing dist/gallery-mode.user.js');
     } else {
         const userscript = fs.readFileSync(userscriptPath, 'utf8');
+        if (!userscript.includes(`@name         ${project.literalName}`)) errors.push('Userscript @name does not match canonical product name');
+        if (!userscript.includes(`@description  ${project.userscriptDescription}`)) errors.push('Userscript @description does not match canonical metadata');
+        if (!userscript.includes('@namespace    https://viayoo.com/userscripts/via-gallery')) errors.push('Userscript stable legacy @namespace was changed');
         if (!userscript.includes(`@version      ${version}`)) {
-            errors.push(`dist/via-gallery.user.js missing @version ${version}`);
+            errors.push(`dist/gallery-mode.user.js missing @version ${version}`);
         }
         for (const grant of ['GM_download', 'GM_getValue', 'GM_registerMenuCommand', 'GM_setValue', 'GM_xmlhttpRequest']) {
             if (!userscript.includes(`// @grant        ${grant}`)) {
-                errors.push(`dist/via-gallery.user.js missing @grant ${grant}`);
+                errors.push(`dist/gallery-mode.user.js missing @grant ${grant}`);
             }
         }
     }
@@ -144,6 +178,10 @@ function validateBuild() {
             const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
             if (manifest.manifest_version !== 3) errors.push('manifest_version must be 3');
             if (manifest.version !== version) errors.push(`manifest.json version (${manifest.version}) !== ${version}`);
+            if (manifest.name !== project.chromeStoreName) errors.push('manifest.json name does not match canonical Chrome Web Store name');
+            if (manifest.short_name !== project.chromeStoreName) errors.push('manifest.json short_name does not match canonical Chrome Web Store name');
+            if (manifest.description !== project.extensionDescription) errors.push('manifest.json description does not match canonical extension description');
+            if (manifest.action?.default_title !== `Toggle ${project.name}`) errors.push('manifest action title does not match canonical product name');
             if (!Array.isArray(manifest.permissions) || !manifest.permissions.includes('storage')) {
                 errors.push('manifest.json is missing the storage permission required for persistent preferences');
             }
@@ -245,11 +283,58 @@ function validateBuild() {
         errors.push('Chromium WebP prober initialization must precede the initial scan');
     }
 
+    const userscriptCodeForIdentity = generatedCode.get('userscript') || '';
+    if (!userscriptCodeForIdentity.startsWith('// ==UserScript==\n// @name         Gallery Mode')) {
+        errors.push('Userscript metadata must identify Gallery Mode');
+    }
+    if (userscriptCodeForIdentity.includes('Via Gallery')) {
+        errors.push('Userscript bundle contains obsolete user-facing Via Gallery branding');
+    }
+    if (chromiumContentCode.includes('Via Gallery')) {
+        errors.push('Chromium content bundle contains obsolete user-facing Via Gallery branding');
+    }
+    if (pkg.name !== 'gallery-mode') errors.push('package.json name must be gallery-mode');
+    if (project.name !== 'Gallery Mode' || project.slug !== 'gallery-mode') errors.push('Canonical project identity is incorrect');
+    if (!fs.existsSync(projectMetadataPath)) errors.push('Missing metadata/project.yml');
+    if (fs.existsSync(path.join(__dirname, 'dist', 'via-gallery.user.js'))) errors.push('Obsolete userscript output dist/via-gallery.user.js remains');
+
+    const requiredProjectFiles = [
+        'README.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'PRIVACY.md',
+        'metadata/project.yml', 'metadata/github.md', 'metadata/chrome-web-store.md',
+        'docs/ARCHITECTURE.md', 'docs/FEATURES.md', 'docs/BUILDING.md',
+        'docs/DISTRIBUTION.md', 'docs/PERMISSIONS.md', 'screenshots/README.md'
+    ];
+    for (const relPath of requiredProjectFiles) {
+        if (!fs.existsSync(path.join(__dirname, relPath))) errors.push(`Missing required project/documentation file ${relPath}`);
+    }
+
+    const markdownFiles = [];
+    function collectMarkdownFiles(directory) {
+        if (!fs.existsSync(directory)) return;
+        for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+            const fullPath = path.join(directory, entry.name);
+            if (entry.isDirectory()) collectMarkdownFiles(fullPath);
+            else if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) markdownFiles.push(fullPath);
+        }
+    }
+    collectMarkdownFiles(__dirname);
+    for (const markdownPath of markdownFiles) {
+        const markdown = fs.readFileSync(markdownPath, 'utf8');
+        const linkPattern = /\[[^\]]*\]\(([^)]+)\)/g;
+        let linkMatch;
+        while ((linkMatch = linkPattern.exec(markdown))) {
+            const href = linkMatch[1].trim().split(/[ #]/, 1)[0];
+            if (!href || /^(?:https?:|mailto:|#)/i.test(href)) continue;
+            const destination = path.resolve(path.dirname(markdownPath), href);
+            if (!fs.existsSync(destination)) errors.push(`${path.relative(__dirname, markdownPath)} has a broken local link: ${href}`);
+        }
+    }
+
     if (errors.length > 0) {
         console.error('Build validation failed:\n - ' + errors.join('\n - '));
         process.exit(1);
     }
-    console.log(`Validated Via Gallery v${version} distributions.`);
+    console.log(`Validated ${project.name} v${version} distributions.`);
 }
 
 const args = process.argv.slice(2);

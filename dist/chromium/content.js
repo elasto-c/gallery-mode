@@ -1349,12 +1349,12 @@
         }
       </style>
 
-      <button class="launcher" id="launcher" type="button" aria-label="Open Via Gallery" title="Open Via Gallery" hidden>
+      <button class="launcher" id="launcher" type="button" aria-label="Open Gallery Mode" title="Open Gallery Mode" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><rect x="14" y="14" width="7" height="7" rx="1.2"/></svg>
       </button>
 
-      <section class="app" id="app" role="dialog" aria-modal="true" aria-label="Via Gallery" tabindex="-1" hidden>
-        <nav class="tabbar" role="tablist" aria-label="Via Gallery views">
+      <section class="app" id="app" role="dialog" aria-modal="true" aria-label="Gallery Mode" tabindex="-1" hidden>
+        <nav class="tabbar" role="tablist" aria-label="Gallery Mode views">
           <button class="tab" id="gridTab" type="button" role="tab" aria-controls="galleryPanel" aria-label="Gallery" aria-selected="true" title="Gallery">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
           </button>
@@ -1459,7 +1459,7 @@
             </div>
           </div>
         </section>
-        <button class="launcher app-close" id="appClose" type="button" aria-label="Close Via Gallery" title="Close Via Gallery">
+        <button class="launcher app-close" id="appClose" type="button" aria-label="Close Gallery Mode" title="Close Gallery Mode">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
         </button>
       </section>

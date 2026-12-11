@@ -27,13 +27,13 @@ function parseHttpUrl(value) {
 }
 
 function sanitizeDownloadFilename(value) {
-    if (typeof value !== 'string') return 'via-gallery-media';
+    if (typeof value !== 'string') return 'gallery-mode-media';
     const baseName = value.split(/[\\/]/).pop() || '';
     const cleaned = baseName
         .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
         .replace(/^\.+/, '')
         .trim();
-    if (!cleaned) return 'via-gallery-media';
+    if (!cleaned) return 'gallery-mode-media';
     return cleaned.slice(0, MAX_FILENAME_LENGTH);
 }
 

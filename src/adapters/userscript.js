@@ -173,7 +173,7 @@ function createUserscriptAdapter() {
         registerEntryPoint(onToggle) {
             if (typeof GM_registerMenuCommand === 'function') {
                 try {
-                    GM_registerMenuCommand('Open Via Gallery', () => onToggle());
+                    GM_registerMenuCommand('Open Gallery Mode', () => onToggle());
                 } catch (_) {
                     /* Floating launcher remains available. */
                 }
